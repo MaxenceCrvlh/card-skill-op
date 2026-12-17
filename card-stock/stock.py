@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stock Finder for card-skill: finds where they're available. Standard library only.
 
-    python3 stock.py add --drop pokemon-day-2027-collection --store GameStop --url URL [--max-price 14.99]
+    python3 stock.py add --drop op19-booster-box --store GameStop --url URL [--max-price 119.99]
     python3 stock.py check                    # every item in cards/watch.json, one GET each
     python3 stock.py check --force            # ignore the minimum interval (still one GET per URL)
     python3 stock.py show                     # the last results, no network
@@ -58,7 +58,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UA = "card-skill/1.0 (+https://github.com/Jakeschincariol/card-skill)"
+UA = "card-skill-op/1.0 (+https://github.com/MaxenceCrvlh/card-skill-op)"
 TIMEOUT = 20
 PAUSE = 2.0
 STATUSES = ("in_stock", "out_of_stock", "preorder", "backorder", "unknown")
@@ -627,7 +627,7 @@ def cmd_add(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Stock Finder (card-stock): where Pokemon TCG products are available.")
+    ap = argparse.ArgumentParser(description="Stock Finder (card-stock): where One Piece TCG products are available.")
     sub = ap.add_subparsers(dest="cmd")
 
     def common(p):

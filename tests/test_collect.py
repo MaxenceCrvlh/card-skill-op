@@ -29,7 +29,7 @@ def prices():
     return binder.read_prices(os.path.join(FX, "prices.csv"))
 
 
-class FakeTCGdex(object):
+class FakeOptcg(object):
     """Stands in for binder.http_get: serves the real responses saved in the fixtures."""
 
     def __init__(self):
@@ -37,12 +37,11 @@ class FakeTCGdex(object):
 
     def __call__(self, url, headers=None):
         self.calls.append(url)
-        tail = url.split("/v2/en/")[1]
-        kind, key = tail.split("/", 1)
-        name = "tcgdex-%s-%s.json" % ("card" if kind == "cards" else "set", key)
+        tail = url.split("/api/", 1)[1]
+        name = tail.replace("/", "_").strip("_") + ".json"
         path = os.path.join(FX, name)
         if not os.path.exists(path):
-            raise binder.CollectError("not found on TCGdex: %s" % url)
+            raise binder.CollectError("not found on the OPTCG API: %s" % url)
         with open(path, "rb") as fh:
             return fh.read()
 
@@ -58,7 +57,7 @@ class Lookup(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.d = os.path.join(self.tmp, "cards")
-        self.fake = FakeTCGdex()
+        self.fake = FakeOptcg()
         self._get = binder.http_get
         binder.http_get = self.fake
 
@@ -66,57 +65,62 @@ class Lookup(unittest.TestCase):
         binder.http_get = self._get
         shutil.rmtree(self.tmp)
 
-    def test_card_fields_from_a_real_tcgdex_card(self):
-        f = binder.card_fields(fixture("tcgdex-card-sv08.5-161.json"))
+    def test_card_fields_from_a_real_optcg_card(self):
+        f = binder.card_fields(fixture("sets_card_OP01-120.json"))
+        self.assertEqual((f["name"], f["set"], f["rarity"]), ("Shanks", "Romance Dawn", "SEC"))
+        self.assertEqual(f["variant"], "")          # several printings: the caller picks
+        self.assertEqual(f["variants"], ["regular", "parallel", "manga"])
+        f = binder.card_fields(fixture("sets_card_OP01-119.json"))
         self.assertEqual((f["name"], f["set"], f["rarity"], f["variant"]),
-                         ("Umbreon ex", "Prismatic Evolutions", "Special illustration rare", "holofoil"))
+                         ("Thunder Bagua", "Romance Dawn", "R", "regular"))
 
     def test_add_looks_the_card_up_once_then_uses_the_cache(self):
-        code, out, _ = run(["--dir", self.d, "--today", "2026-12-02", "add", "sv08.5-161", "--cost", "760",
+        code, out, _ = run(["--dir", self.d, "--today", "2026-12-02", "add", "OP01-119", "--cost", "0.25",
                             "--bought-on", "2026-04-18", "--store", "eBay"])
         self.assertEqual(code, 0)
-        self.assertIn("Added 1 x Umbreon ex (Prismatic Evolutions, sv08.5-161", out)
+        self.assertIn("Added 1 x Thunder Bagua (Romance Dawn, OP01-119", out)
         rows = binder.read_csv(os.path.join(self.d, "collection.csv"))
-        self.assertEqual(rows[0]["variant"], "holofoil")
-        self.assertEqual(rows[0]["cost_each"], "760.00")
-        self.assertTrue(os.path.exists(os.path.join(self.d, "cache", "collect-card-sv08.5-161.json")))
-        self.assertEqual(self.fake.calls, ["https://api.tcgdex.net/v2/en/cards/sv08.5-161"])
-        run(["--dir", self.d, "add", "sv08.5-161", "--cost", "800"])
+        self.assertEqual(rows[0]["variant"], "regular")
+        self.assertEqual(rows[0]["cost_each"], "0.25")
+        self.assertTrue(os.path.exists(os.path.join(self.d, "cache", "collect-card-OP01-119.json")))
+        self.assertEqual(self.fake.calls, ["https://optcgapi.com/api/sets/card/OP01-119/"])
+        run(["--dir", self.d, "add", "OP01-119", "--cost", "0.30"])
         self.assertEqual(len(self.fake.calls), 1)
         self.assertEqual(len(binder.read_csv(os.path.join(self.d, "collection.csv"))), 2)
 
     def test_sealed_and_offline_adds_need_a_name(self):
-        code, _, err = run(["--dir", self.d, "add", "sealed/delta-reign-etb", "--cost", "53.99"])
+        code, _, err = run(["--dir", self.d, "add", "sealed/op18-booster-box", "--cost", "110"])
         self.assertEqual(code, 1)
         self.assertIn("pass --name", err)
-        code, _, _ = run(["--dir", self.d, "add", "sealed/delta-reign-etb", "--cost", "53.99", "--qty", "2",
-                          "--name", "Delta Reign Elite Trainer Box"])
+        code, _, _ = run(["--dir", self.d, "add", "sealed/op18-booster-box", "--cost", "110", "--qty", "2",
+                          "--name", "OP-18 Booster Box"])
         self.assertEqual(code, 0)
         self.assertEqual(self.fake.calls, [])
-        code, _, err = run(["--dir", self.d, "add", "sv08.5-161", "--cost", "1", "--offline"])
+        code, _, err = run(["--dir", self.d, "add", "OP01-119", "--cost", "1", "--offline"])
         self.assertEqual(code, 1)
         self.assertEqual(self.fake.calls, [])
 
     def test_a_stale_cache_beats_a_failed_fetch(self):
-        run(["--dir", self.d, "add", "sv08.5-161", "--cost", "760"])
-        path = os.path.join(self.d, "cache", "collect-card-sv08.5-161.json")
+        run(["--dir", self.d, "add", "OP01-119", "--cost", "0.25"])
+        path = os.path.join(self.d, "cache", "collect-card-OP01-119.json")
         os.utime(path, (0, 0))
 
         def down(url, headers=None):
-            raise binder.CollectError("could not reach api.tcgdex.net")
+            raise binder.CollectError("could not reach optcgapi.com")
         binder.http_get = down
-        self.assertEqual(binder.card_info(self.d, "sv08.5-161")["name"], "Umbreon ex")
+        self.assertEqual(binder.card_info(self.d, "OP01-119")[0]["card_name"], "Thunder Bagua")
         with self.assertRaises(binder.CollectError):
-            binder.card_info(self.d, "sv08.5-167")
+            binder.card_info(self.d, "OP01-121")
 
     def test_set_completion_against_the_real_set_list(self):
-        p = binder.set_progress(binder.set_info(self.d, "sv08.5"), collection())
-        self.assertEqual((p["name"], p["total"], p["official"]), ("Prismatic Evolutions", 180, 131))
-        self.assertEqual([c["id"] for c in p["owned"]], ["sv08.5-161", "sv08.5-167"])
-        self.assertEqual((len(p["missing"]), p["owned_main"]), (178, 0))
-        self.assertEqual(p["pct"], 1.1)
-        code, out, _ = run(["--dir", self.d, "set", "sv08.5"])
-        self.assertIn("you own 0 of 180 cards", out)
+        p = binder.set_progress(binder.set_info(self.d, "OP01"), collection())
+        self.assertEqual((p["name"], p["total"], p["official"]), ("Romance Dawn", 154, 121))
+        # the set lists one row per printing, so an owned card can appear several times
+        self.assertEqual(sorted(set(c["id"] for c in p["owned"])), ["OP01-060", "OP01-120", "OP01-121"])
+        self.assertEqual((len(p["owned"]), len(p["missing"]), p["owned_main"]), (7, 147, 3))
+        self.assertEqual(p["pct"], 2.5)
+        code, out, _ = run(["--dir", self.d, "set", "OP-01"])
+        self.assertIn("you own 0 of 121 distinct cards", out)
 
 
 class NetworkDoor(unittest.TestCase):
@@ -124,13 +128,13 @@ class NetworkDoor(unittest.TestCase):
         real = binder.urllib.request.urlopen
 
         def blocked(req, timeout=None):
-            self.assertIn("card-skill/1.0", req.get_header("User-agent"))
+            self.assertIn("card-skill-op/1.0", req.get_header("User-agent"))
             self.assertEqual(timeout, 20)
             raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
         binder.urllib.request.urlopen = blocked
         try:
             with self.assertRaises(binder.CollectError) as cm:
-                binder.http_get("https://api.tcgdex.net/v2/en/cards/sv08.5-161")
+                binder.http_get("https://optcgapi.com/api/sets/card/OP01-119/")
         finally:
             binder.urllib.request.urlopen = real
         self.assertIn("429", str(cm.exception))
@@ -139,55 +143,55 @@ class NetworkDoor(unittest.TestCase):
 
 class Rows(unittest.TestCase):
     def test_ids_and_values_are_checked(self):
-        ok = binder.new_row("sv08.5-161", 1, 760, TODAY, name="Umbreon ex")
+        ok = binder.new_row("OP01-121", 1, 100, TODAY, name="Yamato")
         self.assertEqual((ok["kind"], ok["status"], ok["bought_on"]), ("card", "held", "2026-12-02"))
-        self.assertEqual(binder.new_row("sealed/delta-reign-etb", 2, 53.99, TODAY, name="x")["kind"], "sealed")
-        for bad in (("Umbreon", 1, 1), ("sealed/Delta Reign", 1, 1), ("sv08.5-161", 0, 1), ("sv08.5-161", 1, -5)):
+        self.assertEqual(binder.new_row("sealed/op18-booster-box", 2, 110, TODAY, name="x")["kind"], "sealed")
+        for bad in (("Yamato", 1, 1), ("sealed/OP-18 Box", 1, 1), ("OP01-121", 0, 1), ("OP01-121", 1, -5)):
             with self.assertRaises(binder.CollectError, msg=str(bad)):
                 binder.new_row(bad[0], bad[1], bad[2], TODAY, name="x")
         with self.assertRaises(binder.CollectError):
-            binder.new_row("sv08.5-161", 1, 1, TODAY, name="x", status="sold")
+            binder.new_row("OP01-121", 1, 1, TODAY, name="x", status="sold")
 
 
 class Value(unittest.TestCase):
     def test_the_example_binder(self):
         v = binder.valuation(collection(), prices(), TODAY)
         t = v["totals"]
-        self.assertEqual((t["items"], t["cost"], t["value"], t["gain"]), (4, 1242.98, 1675.9, 432.92))
-        umb = [x for x in v["rows"] if x["item_id"] == "sv08.5-161"][0]
-        self.assertEqual((umb["price"], umb["price_date"], umb["source"]), (1077.81, "2026-12-02", "tcgplayer-market"))
-        self.assertEqual(umb["gain"], 317.81)
-        etb = [x for x in v["rows"] if x["item_id"] == "sealed/delta-reign-etb"][0]
+        self.assertEqual((t["items"], t["cost"], t["value"], t["gain"]), (4, 1520.30, 1505.54, -14.76))
+        yam = [x for x in v["rows"] if x["item_id"] == "OP01-121"][0]
+        self.assertEqual((yam["price"], yam["price_date"], yam["source"]), (100.13, "2026-12-02", "optcg-market"))
+        self.assertEqual(yam["gain"], 0.13)
+        etb = [x for x in v["rows"] if x["item_id"] == "sealed/op18-booster-box"][0]
         self.assertEqual((etb["qty"], etb["value"]), (2, 155.04))
 
     def test_unpriced_items_are_listed_not_guessed(self):
-        coll = collection() + [{"item_id": "sv08.5-028", "name": "Pikachu ex", "kind": "card", "qty": "1",
+        coll = collection() + [{"item_id": "OP01-028", "name": "Nami", "kind": "card", "qty": "1",
                                 "cost_each": "2.00", "status": "held"}]
         v = binder.valuation(coll, prices(), TODAY)
-        self.assertEqual([x["item_id"] for x in v["unpriced"]], ["sv08.5-028"])
-        self.assertEqual(v["totals"]["value"], 1675.9)
+        self.assertEqual([x["item_id"] for x in v["unpriced"]], ["OP01-028"])
+        self.assertEqual(v["totals"]["value"], 1505.54)
         self.assertIn("Unpriced", binder.value_report(v, TODAY))
 
     def test_newest_price_and_source_order(self):
         rows = prices() + [
-            {"date": D(2026, 12, 2), "item_id": "sv08.5-161", "variant": "", "source": "user", "price": 999.0},
-            {"date": D(2026, 12, 3), "item_id": "sv08.5-167", "variant": "", "source": "ebay-sold", "price": 150.0}]
-        self.assertEqual(binder.latest_price(rows, "sv08.5-161")[:3], (1077.81, D(2026, 12, 2), "tcgplayer-market"))
-        self.assertEqual(binder.latest_price(rows, "sv08.5-167")[:3], (150.0, D(2026, 12, 3), "ebay-sold"))
+            {"date": D(2026, 12, 2), "item_id": "OP01-121", "variant": "parallel", "source": "user", "price": 999.0},
+            {"date": D(2026, 12, 3), "item_id": "OP01-120", "variant": "manga", "source": "ebay-sold", "price": 1500.0}]
+        self.assertEqual(binder.latest_price(rows, "OP01-121")[:3], (100.13, D(2026, 12, 2), "optcg-market"))
+        self.assertEqual(binder.latest_price(rows, "OP01-120")[:3], (1500.0, D(2026, 12, 3), "ebay-sold"))
 
     def test_graded_cards_use_their_grade(self):
-        rows = prices() + [{"date": D(2026, 11, 30), "item_id": "sv08.5-161", "variant": "PSA 10",
+        rows = prices() + [{"date": D(2026, 11, 30), "item_id": "OP01-121", "variant": "PSA 10",
                             "source": "ebay-sold", "price": 2100.0}]
-        self.assertEqual(binder.latest_price(rows, "sv08.5-161", grade="PSA 10")[0], 2100.0)
-        self.assertEqual(binder.latest_price(rows, "sv08.5-161")[0], 1077.81)
-        p = binder.latest_price(prices(), "sv08.5-161", grade="PSA 10")
+        self.assertEqual(binder.latest_price(rows, "OP01-121", grade="PSA 10")[0], 2100.0)
+        self.assertEqual(binder.latest_price(rows, "OP01-121")[0], 100.13)
+        p = binder.latest_price(prices(), "OP01-121", grade="PSA 10")
         self.assertTrue(p[3])
 
     def test_sold_rows_count_as_realized(self):
-        coll = collection() + [{"item_id": "me06-138", "name": "Mega Rayquaza ex", "qty": "1", "cost_each": "280",
-                                "status": "sold", "sold_on": "2026-12-01", "sold_price": "320"}]
+        coll = collection() + [{"item_id": "OP01-060", "name": "Donquixote Doflamingo (060)", "qty": "1",
+                                "cost_each": "0.30", "status": "sold", "sold_on": "2026-12-01", "sold_price": "0.50"}]
         v = binder.valuation(coll, prices(), TODAY)
-        self.assertEqual((v["totals"]["realized"], v["totals"]["sold_rows"]), (40.0, 1))
+        self.assertEqual((v["totals"]["realized"], v["totals"]["sold_rows"]), (0.2, 1))
 
     def test_stale_prices_are_noted(self):
         v = binder.valuation(collection(), prices(), D(2027, 1, 10))
@@ -208,19 +212,19 @@ class Cli(unittest.TestCase):
     def test_value_top_list_export(self):
         code, out, _ = run(["--dir", self.d, "--today", "2026-12-02", "value"])
         self.assertEqual(code, 0)
-        self.assertIn("cost $1,242.98, value $1,675.90, gain +$432.92 (+34.8%)", out)
+        self.assertIn("cost $1,520.30, value $1,505.54, gain -$14.76 (-1.0%)", out)
         self.assertIn("Not financial advice", out)
         code, out, _ = run(["--dir", self.d, "--json", "top", "2"])
-        self.assertEqual([x["item_id"] for x in json.loads(out)], ["sv08.5-161", "me06-138"])
+        self.assertEqual([x["item_id"] for x in json.loads(out)], ["OP01-120", "sealed/op18-booster-box"])
         code, out, _ = run(["--dir", self.d, "--json", "top", "1", "--by", "gain"])
-        self.assertEqual(json.loads(out)[0]["item_id"], "sv08.5-161")
+        self.assertEqual(json.loads(out)[0]["item_id"], "OP01-120")
         code, out, _ = run(["--dir", self.d, "list", "--status", "held"])
         self.assertIn("4 rows.", out)
         dest = os.path.join(self.tmp, "binder.csv")
         code, out, _ = run(["--dir", self.d, "--today", "2026-12-02", "export", "--csv", dest])
         rows = binder.read_csv(dest)
         self.assertEqual(len(rows), 4)
-        self.assertEqual(rows[0]["value"], "1077.81")
+        self.assertEqual(rows[0]["value"], "100.13")
 
 
 if __name__ == "__main__":

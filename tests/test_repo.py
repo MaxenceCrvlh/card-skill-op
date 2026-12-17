@@ -8,12 +8,12 @@ from _load import ROOT
 
 SKILLS = ["card-scout", "card-stock", "card-snipe", "card-resale", "card-price", "card-grade",
           "card-rarity", "card-collect", "card-fake", "card-ship", "card-budget"]
-ABOUT = ("11 Claude skills that find the rarest Pokémon card drops, track where they're in stock, line up "
+ABOUT = ("11 Claude skills that find the rarest One Piece Card Game drops, track where they're in stock, line up "
          "your order the second they release, and resell at the peak. Nothing is bought or sold without "
          "your yes.")
 # skills that can lead to money moving carry the safety rule
 MONEY_PATH = ["card-snipe", "card-resale", "card-budget", "card-stock", "card-ship"]
-REPO = "https://github.com/Jakeschincariol/card-skill"
+REPO = "https://github.com/MaxenceCrvlh/card-skill-op"
 
 
 def frontmatter(path):
@@ -120,19 +120,19 @@ class Repo(unittest.TestCase):
             if "urlopen" in src:
                 self.assertIn("def http_get(", src, path)
                 self.assertEqual(src.count("urlopen("), 1, "%s: one urlopen, inside http_get" % path)
-                self.assertIn("card-skill/1.0", src, path)
+                self.assertIn("card-skill-op/1.0", src, path)
 
     def test_plugin_manifest_points_at_the_root_skills(self):
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
             plugin = json.load(fh)
-        self.assertEqual(plugin["name"], "card-skill")
+        self.assertEqual(plugin["name"], "card-skill-op")
         self.assertEqual(plugin["skills"], "./")
         self.assertEqual(plugin["description"], ABOUT)
         self.assertEqual(plugin["repository"], REPO)
         with open(os.path.join(ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8") as fh:
             market = json.load(fh)
-        self.assertEqual(market["name"], "card-skill")
-        self.assertEqual(market["plugins"][0]["name"], "card-skill")
+        self.assertEqual(market["name"], "card-skill-op")
+        self.assertEqual(market["plugins"][0]["name"], "card-skill-op")
         self.assertEqual(market["plugins"][0]["source"], "./")
 
     def test_example_json_files_parse(self):
@@ -147,8 +147,8 @@ class Repo(unittest.TestCase):
         self.assertTrue(readme.startswith("# The Card skill"))
         for line in (ABOUT,
                      REPO + " install skill",
-                     "/plugin marketplace add Jakeschincariol/card-skill",
-                     "/plugin install card-skill@card-skill",
+                     "/plugin marketplace add MaxenceCrvlh/card-skill-op",
+                     "/plugin install card-skill-op@card-skill-op",
                      "## Fine print",
                      "Not financial advice",
                      "not affiliated"):

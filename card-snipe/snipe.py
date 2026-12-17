@@ -5,7 +5,7 @@ This tool never opens a store, never clicks and never pays. It keeps the plan, t
 the clock and the record of your yes. Claude does the clicking in your own signed-in browser and
 stops at the final "Place order" button until you say yes.
 
-    python3 snipe.py plan --drop pokemon-day-2027-collection --store "Pokemon Center" --url URL \\
+    python3 snipe.py plan --drop op19-booster-box --store "GameStop" --url URL \\
                           --qty 2 --price 14.99 --at 2027-01-29T09:00:00-05:00
     python3 snipe.py plan --from-order o-2027-01-29-1          # a card-resale proposal
     python3 snipe.py ready [ID]          # the run sheet: release time, T-minus, checklist, your yes line

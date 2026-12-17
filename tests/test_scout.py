@@ -22,6 +22,8 @@ def fixture_get(calls):
     def get(url, headers=None):
         calls.append(url)
         path = os.path.join(HERE, scout.cache_key(url))
+        if not os.path.isfile(path) and os.path.isfile(path[:-5] + ".html"):
+            path = path[:-5] + ".html"     # the official site pages are HTML, kept as .html fixtures
         if not os.path.isfile(path):
             raise scout.HttpError(404, url)
         with open(path, "rb") as fh:
@@ -56,22 +58,29 @@ class Base(unittest.TestCase):
 
 class Sets(Base):
     def test_cache_key_matches_the_fixture_names(self):
-        self.assertEqual(scout.cache_key("https://api.tcgdex.net/v2/en/sets/me06"), "en_sets_me06.json")
-        self.assertEqual(scout.cache_key("https://api.tcgdex.net/v2/en/series/tcgp"), "en_series_tcgp.json")
+        self.assertEqual(scout.cache_key("https://optcgapi.com/api/allSets/"), "allSets.json")
+        self.assertEqual(scout.cache_key("https://optcgapi.com/api/sets/OP-01/"), "sets_OP-01.json")
+        self.assertEqual(scout.cache_key("https://en.onepiece-cardgame.com/products/?subcategory=boosters"),
+                         "products_subcategory=boosters.json")
 
-    def test_newest_sets_leave_out_tcg_pocket(self):
+    def test_newest_sets_come_from_the_api_with_official_release_dates(self):
         sets = scout.recent_sets(os.path.join(self.dir, "cache"), newest=8)
         self.assertEqual([s["id"] for s in sets],
-                         ["me06", "30th-c", "30th", "me05", "me04", "me03", "me02.5", "me02"])
-        self.assertEqual(sets[0]["name"], "Delta Reign")
-        self.assertEqual(sets[0]["release"], "2026-11-06")
-        self.assertEqual((sets[0]["official"], sets[0]["total"]), (103, 141))
-        self.assertFalse(any(u.endswith("/sets/B2a") for u in self.calls))
+                         ["OP-18", "EB-05", "OP-17", "OP-16", "OP15-EB04", "EB-03", "OP14-EB04", "OP-13"])
+        self.assertEqual(sets[0]["name"], "The Dominance of God")
+        self.assertEqual(sets[0]["release"], "2026-11-20")
+        self.assertEqual(sets[-1]["release"], "2025-11-07")
+        # only the set list and the official products pages are fetched, never per-set pages
+        self.assertFalse(any("/sets/OP-" in u and u.endswith("OP-18/") for u in self.calls))
+        self.assertTrue(any(u.endswith("/allSets/") for u in self.calls))
+        self.assertTrue(any("subcategory=boosters" in u for u in self.calls))
 
     def test_since_stops_at_the_first_older_sets(self):
         sets = scout.recent_sets(os.path.join(self.dir, "cache"),
                                  since=datetime.date(2026, 3, 1))
-        self.assertEqual([s["id"] for s in sets], ["me06", "30th-c", "30th", "me05", "me04", "me03"])
+        # sets without an official release date are kept; the dated ones stop at the first older set
+        self.assertEqual([s["id"] for s in sets[:5]], ["OP-18", "EB-05", "OP-17", "OP-16", "OP15-EB04"])
+        self.assertTrue(all(s["release"] >= "2026-03-01" for s in sets if s["release"]))
 
     def test_first_run_flags_everything_then_only_new_sets(self):
         code, out, _ = run("sets", "--dir", self.dir, "--today", "2026-12-02")
@@ -81,17 +90,17 @@ class Sets(Base):
         state_path = os.path.join(self.dir, "state", "seen-sets.json")
         with open(state_path) as fh:
             state = json.load(fh)
-        self.assertEqual(state["seen"]["me06"], "2026-12-02")
+        self.assertEqual(state["seen"]["OP-18"], "2026-12-02")
         code, out, _ = run("sets", "--dir", self.dir, "--today", "2026-12-09")
         self.assertIn("No new sets", out)
         self.assertNotIn("NEW ", out)
-        del state["seen"]["me06"]
+        del state["seen"]["OP-18"]
         with open(state_path, "w") as fh:
             json.dump(state, fh)
         code, out, _ = run("sets", "--dir", self.dir, "--today", "2026-12-09", "--json")
         res = json.loads(out)
-        self.assertEqual(res["new"], ["me06"])
-        self.assertEqual(res["sets"][0]["days"], -33)
+        self.assertEqual(res["new"], ["OP-18"])
+        self.assertEqual(res["sets"][0]["days"], -19)
 
     def test_the_cache_saves_the_second_call(self):
         cache = os.path.join(self.dir, "cache")
@@ -100,7 +109,8 @@ class Sets(Base):
         self.assertGreater(n, 0)
         scout.recent_sets(cache, newest=3)
         self.assertEqual(len(self.calls), n)
-        self.assertTrue(os.path.isfile(os.path.join(cache, "tcgdex", "en_sets_me06.json")))
+        self.assertTrue(os.path.isfile(os.path.join(cache, "optcg", "allSets.json")))
+        self.assertTrue(os.path.isfile(os.path.join(cache, "site", "products_subcategory=boosters.json")))
 
     def test_stops_on_429_and_403_without_retrying(self):
         for code in (429, 403):
@@ -111,15 +121,15 @@ class Sets(Base):
                 raise scout.HttpError(code, url)
             scout.http_get = blocked
             with self.assertRaises(scout.ScoutError) as ctx:
-                scout.fetch_json(scout.API + "/sets", os.path.join(self.dir, "cache"))
+                scout.fetch_json(scout.API + "/allSets/", os.path.join(self.dir, "cache"))
             self.assertIn("Stopping", str(ctx.exception))
             self.assertEqual(len(calls), 1)
 
     def test_a_503_gets_one_more_try_then_the_stale_cache(self):
         cache = os.path.join(self.dir, "cache")
-        url = scout.API + "/sets/me06"
+        url = scout.API + "/sets/OP-01/"
         scout.fetch_json(url, cache)
-        path = os.path.join(cache, "tcgdex", "en_sets_me06.json")
+        path = os.path.join(cache, "optcg", "sets_OP-01.json")
         old = os.path.getmtime(path) - 8 * scout.DAY
         os.utime(path, (old, old))
         calls = []
@@ -131,11 +141,11 @@ class Sets(Base):
         err = io.StringIO()
         with redirect_stderr(err):
             data = scout.fetch_json(url, cache)
-        self.assertEqual(data["name"], "Delta Reign")
+        self.assertEqual(data[0]["set_name"], "Romance Dawn")
         self.assertEqual(len(calls), 2)
         self.assertIn("cached copy", err.getvalue())
         with self.assertRaises(scout.ScoutError):
-            scout.fetch_json(scout.API + "/sets/me05", cache)
+            scout.fetch_json(scout.API + "/sets/OP-02/", cache)
 
 
 class Drops(Base):
@@ -152,21 +162,21 @@ class Drops(Base):
 
     def test_every_drop_needs_a_source_url_and_a_real_product(self):
         with self.assertRaises(scout.ScoutError) as ctx:
-            scout.make_drop("X", "etb", "2027-02-06", "")
+            scout.make_drop("X", "booster-box", "2027-02-06", "")
         self.assertIn("--source", str(ctx.exception))
         with self.assertRaises(scout.ScoutError):
             scout.make_drop("X", "mystery-box", "2027-02-06", "https://example.com")
         with self.assertRaises(scout.ScoutError):
-            scout.make_drop("X", "etb", "Feb 6", "https://example.com")
-        d = scout.make_drop("Flowing Fists Pokémon Center ETB", "etb", "2027-02-06",
+            scout.make_drop("X", "booster-box", "Feb 6", "https://example.com")
+        d = scout.make_drop("OP-19 Booster Box", "booster-box", "2027-02-06",
                             "https://example.com/p")
-        self.assertEqual(d["id"], "flowing-fists-pokemon-center-etb")
+        self.assertEqual(d["id"], "op-19-booster-box")
         self.assertIs(d["confirmed"], False)
         self.assertEqual(sorted(d["signals"]), sorted(scout.SIGNALS))
 
     def test_add_writes_drops_json_and_refuses_duplicates(self):
-        args = ["add", "--dir", self.dir, "--today", "2026-12-02", "--name", "Test ETB",
-                "--product", "etb", "--release", "2027-01-30", "--source", "https://example.com/a",
+        args = ["add", "--dir", self.dir, "--today", "2026-12-02", "--name", "Test Booster Box",
+                "--product", "booster-box", "--release", "2027-01-30", "--source", "https://example.com/a",
                 "--signal", "limit_per_customer=2", "--msrp", "49.99"]
         self.assertEqual(run(*args)[0], 0)
         code, _, err = run(*args)
@@ -178,18 +188,18 @@ class Drops(Base):
         self.assertEqual(data["updated"], "2026-12-02")
         self.assertEqual(len(data["drops"]), 1)
         d = data["drops"][0]
-        self.assertEqual((d["id"], d["msrp"], d["confirmed"]), ("test-etb", 49.99, True))
+        self.assertEqual((d["id"], d["msrp"], d["confirmed"]), ("test-booster-box", 49.99, True))
         self.assertEqual(d["signals"]["limit_per_customer"], 2)
 
 
 class Score(unittest.TestCase):
     def test_the_points_add_up_as_documented(self):
-        s, w, why, days = scout.score_drop(example_drop("delta-reign-pokemon-center-etb"), TODAY)
-        self.assertEqual(s, 15 + 10 + 10 + 15 + 8)
-        self.assertFalse(w)
-        self.assertEqual(days, -26)
-        self.assertIn("+15 chase card $302.85", why)
-        self.assertIn("released 26 days ago", why[-1])
+        s, w, why, days = scout.score_drop(example_drop("op-19-booster-box"), TODAY)
+        self.assertEqual(s, 20 + 20 + 10 + 15 + 15 + 10)
+        self.assertTrue(w)
+        self.assertEqual(days, 66)
+        self.assertIn("+20 chase card $500.00", why)
+        self.assertIn("+10 product: booster-box", why)
 
     def test_capped_at_100_and_floored_at_0(self):
         best = {"product": "booster-box", "release": "2027-01-15", "confirmed": True,
@@ -199,7 +209,7 @@ class Score(unittest.TestCase):
         s, w, why, _ = scout.score_drop(best, TODAY)
         self.assertEqual(s, 100)
         self.assertTrue(w)
-        worst = {"product": "pack", "release": "2027-01-15", "confirmed": False,
+        worst = {"product": "other", "release": "2027-01-15", "confirmed": False,
                  "signals": {"prior_premium_pct": -20}}
         s, w, why, _ = scout.score_drop(worst, TODAY)
         self.assertEqual(s, 0)
@@ -207,7 +217,7 @@ class Score(unittest.TestCase):
                                "-5 rumour: not confirmed", "under the 75-point bar"])
 
     def test_worth_it_needs_the_window_as_well_as_the_score(self):
-        d = {"product": "etb", "confirmed": True,
+        d = {"product": "starter-deck", "confirmed": True,
              "signals": {"special_set": True, "chase_usd": 600, "preorders_sold_out": True,
                          "prior_premium_pct": 120}}
         for release, ok in (("2027-02-06", True), ("2026-12-02", True), ("2026-12-01", False),
@@ -217,9 +227,9 @@ class Score(unittest.TestCase):
         self.assertEqual(scout.score_drop(d, TODAY, horizon_days=30)[1], False)
 
     def test_the_bar_comes_from_the_config(self):
-        ff = example_drop("flowing-fists-etb")
+        ff = example_drop("op-18-starter-deck")
         self.assertFalse(scout.score_drop(ff, TODAY)[1])
-        self.assertTrue(scout.score_drop(ff, TODAY, worth_it_score=40)[1])
+        self.assertTrue(scout.score_drop(ff, TODAY, worth_it_score=20)[1])
 
     def test_config_defaults_and_the_shared_example(self):
         tmp = tempfile.mkdtemp()
@@ -241,14 +251,15 @@ class Score(unittest.TestCase):
             self.assertEqual(code, 0)
             res = json.loads(out)
             ids = [d["id"] for d in res["drops"]]
-            self.assertEqual(ids[0], "flowing-fists-etb")
-            self.assertEqual(ids[-2:], ["delta-reign-pokemon-center-etb", "delta-reign-etb"])
+            self.assertEqual(ids[0], "eb-06-booster-box")
+            self.assertEqual(ids[1], "op-19-booster-box")
+            self.assertEqual(ids[-2:], ["op-18-booster-box", "op-19-premium-collection"])
             with open(os.path.join(tmp, "drops.json")) as fh:
                 saved = json.load(fh)
             self.assertEqual(saved["updated"], "2026-12-02")
             by_id = dict((d["id"], d) for d in saved["drops"])
-            self.assertEqual(by_id["flowing-fists-etb"]["score"], 43)
-            self.assertTrue(by_id["flowing-fists-etb"]["why"])
+            self.assertEqual(by_id["eb-06-booster-box"]["score"], 100)
+            self.assertTrue(by_id["eb-06-booster-box"]["why"])
             code, text, _ = run("score", "--dir", tmp, "--today", "2026-12-02")
             self.assertIn("(rumour)", text)
             self.assertIn("not financial advice", text)
@@ -274,7 +285,7 @@ class Example(unittest.TestCase):
             upcoming += days >= 0
         self.assertGreaterEqual(upcoming, 3)
         rumours = [d["id"] for d in data["drops"] if not d["confirmed"]]
-        self.assertEqual(rumours, ["wonderful-waters-mini-tins"])
+        self.assertEqual(rumours, ["op-19-premium-collection"])
 
 
 if __name__ == "__main__":

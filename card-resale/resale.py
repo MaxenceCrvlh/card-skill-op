@@ -8,11 +8,11 @@ marketplace fees, drafts listings and records sales. It never buys, lists or
 sells anything by itself: you say yes, and you press the last button.
 
     python3 resale.py weekly [--today 2026-12-07] [--no-write]
-    python3 resale.py peak sv08.5-161
+    python3 resale.py peak OP01-121
     python3 resale.py fees --price 1250 [--market ebay|tcgplayer] [--shipping 0] [--tax-pct 0] [--cost 760]
-    python3 resale.py list sv08.5-161 [--price 1077.81] [--market ebay] [--condition "Near mint or better"]
-    python3 resale.py posted sv08.5-161 [--url URL]
-    python3 resale.py sold sv08.5-161 --price 1077.81 --order-ref 27-14052-88731 [--fees 143.21]
+    python3 resale.py list OP01-121 [--price 100.13] [--market ebay] [--condition "Near mint or better"]
+    python3 resale.py posted OP01-121 [--url URL]
+    python3 resale.py sold OP01-121 --price 100.13 --order-ref 27-14052-88731 [--fees 15.02]
     add --dir DIR (data folder, default cards), --json, --today YYYY-MM-DD
 
 weekly
@@ -673,12 +673,25 @@ def weekly_report(plan, held, today, drops_doc, s):
 # ---------- listings ----------
 
 def card_cache(data_dir, item_id):
-    """TCGdex card JSON that card-collect cached when the card was added, or None (no network here)."""
+    """The OPTCG API rows card-collect cached when the card was added, or None (no network here)."""
     path = os.path.join(data_dir, "cache", "collect-card-%s.json" % item_id.replace("/", "_"))
     try:
         return read_json(path)
     except ResaleError:
         return None
+
+
+def _card_view(info):
+    """One card dict from cached OPTCG rows (a list) or a plain dict; None-safe."""
+    if isinstance(info, list) and info:
+        r = info[0]
+        m = re.match(r"^[A-Za-z]+-?\d+-0*(\d+)$", str(r.get("card_set_id") or ""))
+        return {"name": r.get("card_name", ""), "set": {"name": r.get("set_name", ""),
+                "cardCount": {"official": None}}, "localId": m.group(1) if m else "",
+                "rarity": r.get("rarity", "")}
+    if isinstance(info, dict):
+        return info
+    return None
 
 
 def build_title(parts, max_len=80):
@@ -695,18 +708,19 @@ def build_title(parts, max_len=80):
     return title
 
 
-def ascii_pokemon(s):
-    return str(s).replace("Pokémon", "Pokemon").replace("pokémon", "pokemon")
+def ascii_name(s):
+    return str(s).replace("é", "e")
 
 
 def draft_listing(h, info, price, market, today, condition="", ship_choice=None, fee=None):
     """Pure: the listing draft for one held item."""
+    info = _card_view(info)
     name = h["name"] or (info or {}).get("name", "") or h["item_id"]
     kind = h["kind"] or ("sealed" if h["item_id"].startswith("sealed/") else "card")
     grade = h.get("grade", "")
     if kind == "sealed":
-        title = build_title([("Pokemon TCG" if "pokemon" not in ascii_pokemon(name).lower() else "", 3),
-                             (ascii_pokemon(name), 0), ("Factory Sealed", 1), ("New", 2)])
+        title = build_title([("One Piece TCG" if "one piece" not in ascii_name(name).lower() else "", 3),
+                             (ascii_name(name), 0), ("Factory Sealed", 1), ("New", 2)])
         cond = condition or "New (factory sealed)"
         desc = ["%s, factory sealed." % name,
                 "Condition: new, unopened, in the original factory seal. The photos show the actual item.",
@@ -721,14 +735,14 @@ def draft_listing(h, info, price, market, today, condition="", ship_choice=None,
             rarity = info.get("rarity") or ""
         elif "-" in h["item_id"]:
             number = h["item_id"].rsplit("-", 1)[1]
-        title = build_title([(ascii_pokemon(name), 0), (number, 2), (set_name, 3), (grade, 1),
-                             (rarity.title(), 5), ("Pokemon", 4), ("TCG", 6)])
+        title = build_title([(ascii_name(name), 0), (number, 2), (set_name, 3), (grade, 1),
+                             (rarity.upper(), 5), ("One Piece", 4), ("TCG", 6)])
         if grade:
             cond = condition or "Graded: %s (add the certification number)" % grade
         else:
             cond = condition or "Ungraded (set the card condition after you look at it)"
         about = ", ".join(x for x in (name, number, set_name, rarity) if x)
-        desc = ["Pokémon TCG single: %s." % about,
+        desc = ["One Piece TCG single: %s." % about,
                 ("Graded %s. Certification number: (add it)." % grade) if grade else
                 ("Condition: %s." % (condition if condition else "see the condition field and the photos")),
                 "The photos show the actual card, front and back."]

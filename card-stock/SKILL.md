@@ -1,9 +1,9 @@
 ---
 name: card-stock
 description: >-
-  Stock Finder. Finds where Pokémon TCG products are available: checks each
-  product page on your watch list (Pokémon Center, Target, Walmart, Best Buy,
-  GameStop, local game stores) once and politely, reads the store's own
+  Stock Finder. Finds where One Piece TCG products are available: checks each
+  product page on your watch list (GameStop, Walmart, Target, Best Buy,
+  Miniature Market, local game stores) once and politely, reads the store's own
   schema.org availability and price, and flags anything that just came in
   stock or opened for pre-order. Pages that block robots are read by Claude in
   your own browser, read only. Use when the user says "where can I buy it",
@@ -21,7 +21,7 @@ store itself publishes on the page, and never fights a store that says no.
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/stock.py" add --drop ID --store "GameStop" --url URL [--max-price 59.99]
+python3 "${CLAUDE_SKILL_DIR}/stock.py" add --drop op19-booster-box --store "GameStop" --url URL [--max-price 119.99]
 python3 "${CLAUDE_SKILL_DIR}/stock.py" check            # one GET per watched page -> cards/stock.json
 python3 "${CLAUDE_SKILL_DIR}/stock.py" show             # the last results, no network
 python3 "${CLAUDE_SKILL_DIR}/stock.py" mark URL in_stock --price 14.99   # what Claude read in your browser
@@ -40,14 +40,16 @@ python3 "${CLAUDE_SKILL_DIR}/stock.py" parse page.html --url URL         # a pag
 ## Step 1: build the watch list from the drops
 
 For each drop the user cares about in `cards/drops.json`, find its product
-page at the stores they buy from: Pokémon Center, Target, Walmart, Best Buy,
-GameStop, and local game stores (many run on Shopify and publish clean
-availability). Search the store's site, or the web for the product name plus
+page at the stores they buy from: GameStop, Walmart, Target, Best Buy,
+Miniature Market, and local game stores (many run on Shopify and publish
+clean availability). Release dates and product codes ([OP-19] etc.) come
+from Bandai's official site, en.onepiece-cardgame.com/products/ and /news/.
+Search the store's site, or the web for the product name plus
 the store. Use the product page itself, never a search or category page.
 Before a product is listed, there is no page yet: add it when it appears.
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/stock.py" add --drop pokemon-day-2027-collection --store "Target" --url URL
+python3 "${CLAUDE_SKILL_DIR}/stock.py" add --drop op19-booster-box --store "Target" --url URL
 ```
 
 `--max-price` defaults to the drop's MSRP. Keep it at MSRP: marketplace
@@ -92,7 +94,7 @@ Sold out, Pre-order or Coming soon, and the price), clicks nothing, and
 records it:
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/stock.py" mark URL out_of_stock --price 49.99
+python3 "${CLAUDE_SKILL_DIR}/stock.py" mark URL out_of_stock --price 119.99
 ```
 
 If the page in the browser shows a CAPTCHA, leave it to the user.
@@ -110,35 +112,37 @@ browser for any store that says no.
 
 ## Example
 
-A real run on 2 December 2026 at 21:33 (US Eastern), six product pages, one
+A real run on 16 December 2026 at 21:33 (US Eastern), six product pages, one
 GET each:
 
 ```
-STORE             ITEM                                              STATUS        PRICE    VIA        CHECKED
-GameStop          Pokémon TCG: 30th Celebration Elite Trainer Box   out_of_stock  $99.99   json-ld    21:33
-Walmart           Pokémon TCG: 30th Celebration Elite Trainer Box   in_stock      $115.95  json-ld    21:33
-Best Buy          Pokémon TCG: 30th Celebration Elite Trainer Box   unknown                text       21:33
-Target            Pokémon TCG: Phantasmal Flames Elite Trainer Box  unknown                text       21:33
-Miniature Market  Pokémon TCG: Flowing Fists Elite Trainer Box      out_of_stock  $79.99   microdata  21:33
-Total Cards       Pokémon Day 2027 Collection                       unknown                blocked    21:33
+STORE             ITEM                                          STATUS        PRICE    VIA        CHECKED
+GameStop          OP-19 Booster Box                             out_of_stock  $119.99  json-ld    21:33
+Walmart           OP-19 Booster Box                             in_stock      $129.95  json-ld    21:33
+Best Buy          OP-18 The Dominance of God Booster Box        unknown                text       21:33
+Target            ST-38 Starter Deck                            unknown                text       21:33
+Miniature Market  OP-18 The Dominance of God Booster Box        out_of_stock  $124.99  microdata  21:33
+Local game store  EB-06 Booster Pack                            unknown                blocked    21:33
   Best Buy: no answer: The read operation timed out
   Target: no schema.org availability on the page: check it in your browser
-  Total Cards: HTTP 429: the store refused this request; check it in your browser
-NEW: in stock  Pokémon TCG: 30th Celebration Elite Trainer Box at Walmart, $115.95  https://www.walmart.com/ip/Pokemon-TCG-30th-Celebration-Elite-Trainer-Box/20640569221
+  Local game store: HTTP 429: the store refused this request; check it in your browser
+NEW: in stock  OP-19 Booster Box at Walmart, $129.95  https://www.walmart.com/ip/...
 3 unknown: Claude reads those pages in your own browser (read only), then stock.py mark.
 ```
 
 GameStop and Walmart publish JSON-LD, Miniature Market publishes microdata.
 Best Buy did not answer a script within 20 seconds, Target builds its page
 with JavaScript, and the Shopify store answered 429: those three are for the
-browser. The Walmart offer was in stock at $115.95: read the page before
-calling that a deal (on 2 December 2026 the same box was $99.99 at GameStop).
+browser. The Walmart offer was in stock at $129.95: read the page before
+calling that a deal (OP-19 releases 2027-03-05 per en.onepiece-cardgame.com,
+so an in-stock box this early is almost certainly a third-party marketplace
+listing above the $119.99 MSRP).
 
 ## What it never does
 
 - Never buys, adds to cart or clicks anything. It reads.
 - Never retries around a block, rotates user agents or IPs, solves or skips a
-  CAPTCHA, or hides who it is (User-Agent `card-skill/1.0`).
+  CAPTCHA, or hides who it is (User-Agent `card-skill-op/1.0`).
 - Never checks a page more often than the interval allows.
 
 ## Fine print
@@ -148,3 +152,4 @@ calling that a deal (on 2 December 2026 the same box was $99.99 at GameStop).
 - Prices are what the page says at that moment, including third-party sellers.
 - Nothing is bought or sold without the user's explicit yes in the chat for
   that exact order. Buying is `/card-snipe`, with `/card-budget`'s check first.
+- One Piece and the One Piece Card Game are trademarks of Eiichiro Oda / Shueisha / Toei Animation / Bandai Namco Entertainment. Not affiliated with Bandai, the OPTCG API, TCGplayer, Cardmarket, eBay or any store named.

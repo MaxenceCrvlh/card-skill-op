@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Drop Scout for card-scout. Standard library only.
 
-Keeps the list of upcoming Pokémon TCG products in cards/drops.json, scores
+Keeps the list of upcoming One Piece TCG products in cards/drops.json, scores
 each one with a formula you can read below, and tells you which are worth
 your attention.
 
-    python3 scout.py sets                          # newest English sets on TCGdex, NEW ones flagged
+    python3 scout.py sets                          # known sets on the OPTCG API, NEW ones flagged
     python3 scout.py sets --since 2026-06-01       # every set released since a date
-    python3 scout.py add --name "Flowing Fists Elite Trainer Box" --set "Flowing Fists" \\
-        --product etb --release 2027-02-06 --msrp 49.99 --confirmed \\
-        --source https://www.pokemon.com/us/news/... \\
+    python3 scout.py add --name "OP-19 Booster Box" --set "OP-19" \\
+        --product booster-box --release 2027-04-23 --msrp 119.99 --confirmed \\
+        --source https://en.onepiece-cardgame.com/products/... \\
         --signal chase_usd=420 --signal limit_per_customer=2
     python3 scout.py score                         # score every drop, write it back, ranked table
     python3 scout.py score --json                  # the same as JSON
@@ -18,29 +18,30 @@ Common flags: --dir DIR (the data folder, default cards), --today YYYY-MM-DD
 (pretend it is this day), --json (machine output), --refresh (ignore the cache).
 
 Where the data comes from:
-  - Released sets: TCGdex (https://api.tcgdex.net/v2/en/sets, then /sets/{id}
-    for the release date). Free, no key. TCGdex lists RELEASED sets only. Pokémon
-    TCG Pocket sets (series "tcgp", digital only) are left out unless --pocket.
-    Responses are cached in cards/cache/tcgdex/ for 7 days.
-  - Upcoming drops: research. Official sources first (pokemon.com news,
-    press.pokemon.com, Pokémon Center product pages, retailer pre-order pages),
-    then community news. Every drop needs a source URL. A drop stays
-    "confirmed": false (a rumour) until an official or retailer page shows it.
+  - Known sets: the OPTCG API (https://optcgapi.com/api/allSets/). Free, no key.
+    Release dates come from Bandai's official English site
+    (https://en.onepiece-cardgame.com/products/), which prints a
+    "Release Date" for every product. Responses are cached in cards/cache/ for
+    7 days.
+  - Upcoming drops: research. Official sources first (en.onepiece-cardgame.com
+    news and products pages, retailer pre-order pages), then community news.
+    Every drop needs a source URL. A drop stays "confirmed": false (a rumour)
+    until an official or retailer page shows it.
 
 THE SCORE (0 to 100: the sum of these points, kept between 0 and 100)
   special_set true                 +20  special sets get a short print window
   chase_usd (the top card's TCGplayer market price in the set, or in the
              comparable previous set: run /card-rarity)
                                    >= 500: +20   >= 200: +15   >= 100: +10   >= 50: +5
-  exclusive true                   +10  sold by one store only (a Pokémon Center ETB)
+  exclusive true                   +10  sold by one store only (a store-exclusive product)
   limit_per_customer               1 or 2: +10   3 or 4: +5   (0 = no limit known)
   preorders_sold_out true          +15
   prior_premium_pct (how far above MSRP the comparable previous product sells
              now, from /card-price sold data; null = unknown, no points)
                                    >= 100: +20   >= 50: +15   >= 25: +10   >= 10: +5
                                    below 0 (sells under MSRP): -10
-  product                          booster-box +10, etb +8, bundle +5, collection +5,
-                                   tin +2, blister +2, pack 0, other 0
+  product                          booster-box +10, starter-deck +8, bundle +5,
+                                   collection +5, booster-pack +2, promo +2, other 0
   confirmed false (a rumour)       -5
 
 WORTH IT = score >= scout.worth_it_score (config, default 75) AND the release
@@ -67,17 +68,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-API = "https://api.tcgdex.net/v2/en"
-UA = "card-skill/1.0 (+https://github.com/Jakeschincariol/card-skill)"
+API = "https://optcgapi.com/api"
+SITE = "https://en.onepiece-cardgame.com"
+UA = "card-skill-op/1.0 (+https://github.com/MaxenceCrvlh/card-skill-op)"
 TIMEOUT = 20
-PAUSE = 0.3          # seconds between network calls
-RETRY_WAIT = 2.0     # one retry when TCGdex answers 5xx
+PAUSE = 0.6          # seconds between network calls (the API is a personal VPS: be polite)
+RETRY_WAIT = 2.0     # one retry when the API answers 5xx
 DAY = 86400
 SET_TTL = 7 * DAY    # set lists and set details
 
-PRODUCTS = ("booster-box", "etb", "bundle", "collection", "tin", "blister", "pack", "other")
-PRODUCT_POINTS = {"booster-box": 10, "etb": 8, "bundle": 5, "collection": 5,
-                  "tin": 2, "blister": 2, "pack": 0, "other": 0}
+PRODUCTS = ("booster-box", "booster-pack", "starter-deck", "collection", "bundle", "promo", "other")
+PRODUCT_POINTS = {"booster-box": 10, "starter-deck": 8, "bundle": 5, "collection": 5,
+                  "booster-pack": 2, "promo": 2, "other": 0}
 SIGNALS = {"special_set": "bool", "chase_usd": "number", "exclusive": "bool",
            "limit_per_customer": "int", "preorders_sold_out": "bool",
            "prior_premium_pct": "number"}
@@ -122,16 +124,16 @@ _last_call = [0.0]
 
 
 def cache_key(url):
-    """api.tcgdex.net/v2/en/sets/me06 -> en_sets_me06.json (the same in every card tool)."""
+    """optcgapi.com/api/sets/OP-01/ -> sets_OP-01.json (the same in every card tool)."""
     p = urllib.parse.urlparse(url)
-    raw = p.path.replace("/v2/", "", 1)
+    raw = p.path.replace("/api/", "", 1)
     if p.query:
         raw += "_" + urllib.parse.unquote(p.query)
     return re.sub(r"[^A-Za-z0-9.=-]+", "_", raw).strip("_") + ".json"
 
 
 def _get_once_more(url):
-    """http_get, with ONE more try after RETRY_WAIT seconds when TCGdex is briefly down
+    """http_get, with ONE more try after RETRY_WAIT seconds when the server is briefly down
     (5xx or no connection). Never for 403/429/404."""
     try:
         return http_get(url)
@@ -143,8 +145,8 @@ def _get_once_more(url):
 
 
 def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
-    """GET JSON through the cache. Stops on 403/429. Falls back to a stale copy if TCGdex is down."""
-    path = os.path.join(cache_dir, "tcgdex", cache_key(url)) if cache_dir else None
+    """GET JSON through the cache. Stops on 403/429. Falls back to a stale copy if the API is down."""
+    path = os.path.join(cache_dir, "optcg", cache_key(url)) if cache_dir else None
     have = path and os.path.isfile(path)
     if have and not refresh and time.time() - os.path.getmtime(path) < ttl:
         with open(path, "rb") as fh:
@@ -157,24 +159,51 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
         body = _get_once_more(url)
     except HttpError as exc:
         if exc.code in (403, 429):
-            raise ScoutError("TCGdex answered %s for %s. Stopping here (no retries around a "
+            raise ScoutError("OPTCG API answered %s for %s. Stopping here (no retries around a "
                              "block). Wait a while and run it again." % (exc.code, url))
         if exc.code == 404:
-            raise ScoutError("TCGdex has nothing at %s (404). Check the id." % url)
+            raise ScoutError("OPTCG API has nothing at %s (404). Check the id." % url)
         if have:
-            sys.stderr.write("TCGdex did not answer (%s); using the cached copy.\n" % exc)
+            sys.stderr.write("OPTCG API did not answer (%s); using the cached copy.\n" % exc)
             with open(path, "rb") as fh:
                 return json.loads(fh.read().decode("utf-8"))
-        raise ScoutError("TCGdex did not answer (%s). Try again later." % exc)
+        raise ScoutError("OPTCG API did not answer (%s). Try again later." % exc)
     try:
         data = json.loads(body.decode("utf-8"))
     except ValueError:
-        raise ScoutError("TCGdex sent something that is not JSON for %s" % url)
+        raise ScoutError("OPTCG API sent something that is not JSON for %s" % url)
     if path:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as fh:
             fh.write(body)
     return data
+
+
+def fetch_text(url, cache_dir=None, ttl=SET_TTL, refresh=False):
+    """GET a page (Bandai's official site) through the same cache, as text."""
+    path = os.path.join(cache_dir, "site", cache_key(url)) if cache_dir else None
+    have = path and os.path.isfile(path)
+    if have and not refresh and time.time() - os.path.getmtime(path) < ttl:
+        with open(path, "rb") as fh:
+            return fh.read().decode("utf-8", "replace")
+    gap = time.time() - _last_call[0]
+    if gap < PAUSE:
+        time.sleep(PAUSE - gap)
+    _last_call[0] = time.time()
+    try:
+        body = _get_once_more(url)
+    except HttpError as exc:
+        if have:
+            sys.stderr.write("site did not answer (%s); using the cached copy.\n" % exc)
+            with open(path, "rb") as fh:
+                return fh.read().decode("utf-8", "replace")
+        raise ScoutError("could not reach %s (%s). Try again later." % (url, exc))
+    text = body.decode("utf-8", "replace")
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(body)
+    return text
 
 
 # ---------------------------------------------------------------- files
@@ -227,46 +256,51 @@ def load_drops(data_dir):
 
 # ---------------------------------------------------------------- sets
 
-def pocket_ids(cache_dir, refresh=False):
-    """Ids of the Pokémon TCG Pocket sets (digital only), from /series/tcgp."""
-    data = fetch_json(API + "/series/tcgp", cache_dir, SET_TTL, refresh)
-    return set(s.get("id") for s in data.get("sets") or [])
-
-
-def summarize_set(detail):
-    count = detail.get("cardCount") or {}
-    serie = detail.get("serie") or {}
-    return {"id": detail.get("id"), "name": detail.get("name"),
-            "release": detail.get("releaseDate") or "",
-            "series": serie.get("name") or "", "series_id": serie.get("id") or "",
-            "official": count.get("official"), "total": count.get("total")}
-
-
-def recent_sets(cache_dir, newest=8, since=None, pocket=False, refresh=False):
-    """Newest English sets, newest first. TCGdex lists sets in release order, so this
-    walks the list from the end and fetches /sets/{id} only for the sets it needs."""
-    listing = fetch_json(API + "/sets", cache_dir, SET_TTL, refresh)
-    skip = set() if pocket else pocket_ids(cache_dir, refresh)
-    out, older = [], 0
-    cap = 60 if since else newest
-    for item in reversed(listing):
-        if item.get("id") in skip:
+def release_dates(cache_dir, refresh=False):
+    """{product code like "OP-18": "2026-11-20"} from Bandai's official products
+    pages (each product block carries a [CODE] and a Release Date)."""
+    out = {}
+    for sub in ("boosters", "decks", "other"):
+        try:
+            html = fetch_text("%s/products/?subcategory=%s" % (SITE, sub), cache_dir, SET_TTL,
+                              refresh)
+        except ScoutError:
             continue
-        detail = fetch_json(API + "/sets/" + urllib.parse.quote(item["id"]), cache_dir,
-                            SET_TTL, refresh)
-        if not pocket and (detail.get("serie") or {}).get("id") == "tcgp":
-            continue
-        s = summarize_set(detail)
-        if since and s["release"] and s["release"] < since.isoformat():
-            older += 1
-            if older >= 2:     # two in a row older than --since: we are past it
-                break
-            continue
-        older = 0
-        out.append(s)
-        if len(out) >= cap:
-            break
+        for m in re.finditer(r"\[([A-Za-z]+-?[0-9A-Za-z-]+)\](.*?)(?=\[|$)", html, re.S):
+            code = m.group(1).upper()
+            dm = re.search(r'datetime="(\d{4}-\d{2}-\d{2})"', m.group(2))
+            if dm and code not in out:
+                out[code] = dm.group(1)
     return out
+
+
+def _code_variants(set_id):
+    """OP-01 -> {op-01, op01} for matching product codes on the official site."""
+    raw = str(set_id).upper()
+    return {raw, re.sub(r"[^A-Z0-9]", "", raw)}
+
+
+def summarize_set(item, dates):
+    sid = item.get("set_id") or ""
+    release = ""
+    for code in _code_variants(sid):
+        if code in dates:
+            release = dates[code]
+            break
+    return {"id": sid, "name": item.get("set_name") or sid, "release": release,
+            "series": "", "series_id": "", "official": None, "total": None}
+
+
+def recent_sets(cache_dir, newest=8, since=None, refresh=False):
+    """Sets from the OPTCG API, newest first by the official release date."""
+    listing = fetch_json(API + "/allSets/", cache_dir, SET_TTL, refresh)
+    dates = release_dates(cache_dir, refresh)
+    sets = [summarize_set(s, dates) for s in listing if isinstance(s, dict)]
+    sets.sort(key=lambda s: s["release"] or "", reverse=True)
+    if since:
+        sets = [s for s in sets if not s["release"] or s["release"] >= since.isoformat()]
+        return sets[:60]
+    return sets[:newest]
 
 
 def mark_new(sets, seen, today):
@@ -285,18 +319,15 @@ def mark_new(sets, seen, today):
 
 
 def render_sets(sets, new, first_run):
-    lines = ["English Pokémon TCG sets on TCGdex, newest first (released sets only; "
-             "TCG Pocket left out)", ""]
-    lines.append("  %-4s %-8s %-28s %-11s %-18s %s" % ("", "id", "name", "released", "series",
-                                                     "cards (official/total)"))
+    lines = ["One Piece TCG sets on the OPTCG API, newest first (release dates from "
+             "en.onepiece-cardgame.com/products)", ""]
+    lines.append("  %-4s %-11s %-40s %s" % ("", "id", "name", "released"))
     for s in sets:
         flag = "NEW" if s.get("new") else ""
         rel = s["release"] or "?"
         if s.get("days") is not None and s["days"] > 0:
             rel += " (in %dd)" % s["days"]
-        lines.append("  %-4s %-8s %-28s %-11s %-18s %s/%s" % (
-            flag, s["id"], (s["name"] or "")[:28], rel, (s["series"] or "")[:18],
-            s.get("official"), s.get("total")))
+        lines.append("  %-4s %-11s %-40s %s" % (flag, s["id"], (s["name"] or "")[:40], rel))
     lines.append("")
     if first_run:
         lines.append("First run in this folder: every set is new to it. Next time only real "
@@ -305,8 +336,8 @@ def render_sets(sets, new, first_run):
         lines.append("New since last time: %s" % ", ".join(new))
     else:
         lines.append("No new sets since last time.")
-    lines.append("Upcoming products are not on TCGdex: research them (SKILL.md) and add them "
-                 "with `scout.py add`.")
+    lines.append("Upcoming products are not on the API: research them on "
+                 "en.onepiece-cardgame.com/news and /products, and add them with `scout.py add`.")
     return "\n".join(lines) + "\n"
 
 
@@ -510,13 +541,12 @@ def build_parser():
     common.add_argument("--dir", default="cards", help="data folder (default cards)")
     common.add_argument("--today", help="pretend today is YYYY-MM-DD")
     common.add_argument("--json", action="store_true", help="machine output")
-    ap = argparse.ArgumentParser(description="Drop Scout: upcoming Pokémon TCG drops, scored.")
+    ap = argparse.ArgumentParser(description="Drop Scout: upcoming One Piece TCG drops, scored.")
     sub = ap.add_subparsers(dest="cmd")
 
-    p = sub.add_parser("sets", parents=[common], help="newest English sets on TCGdex, NEW ones flagged")
+    p = sub.add_parser("sets", parents=[common], help="newest sets on the OPTCG API, NEW ones flagged")
     p.add_argument("--since", help="every set released on or after YYYY-MM-DD")
     p.add_argument("--newest", type=int, default=8, help="how many sets (default 8)")
-    p.add_argument("--pocket", action="store_true", help="include TCG Pocket (digital) sets")
     p.add_argument("--refresh", action="store_true", help="ignore the cache")
     p.add_argument("--no-record", action="store_true", help="do not update seen-sets.json")
 
@@ -558,7 +588,7 @@ def run(args):
 
     if args.cmd == "sets":
         since = parse_date(args.since, "--since") if args.since else None
-        sets = recent_sets(cache_dir, newest=args.newest, since=since, pocket=args.pocket,
+        sets = recent_sets(cache_dir, newest=args.newest, since=since,
                            refresh=args.refresh)
         state_path = os.path.join(args.dir, "state", "seen-sets.json")
         state = read_json(state_path, None)

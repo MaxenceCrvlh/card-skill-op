@@ -2,11 +2,11 @@
 """Price Tracker for card-price: charts every card's price. Standard library only.
 
     python3 prices.py update                        # every card in cards/collection.csv + cards/watchlist.txt
-    python3 prices.py update sv08.5-161 me06-141    # just these TCGdex card ids
-    python3 prices.py add sealed/delta-reign-etb 77.52 --name "Delta Reign Elite Trainer Box" \\
-        --kind sealed --source tcgplayer-market
-    python3 prices.py show sv08.5-161               # history, a text sparkline, the quick trend
-    python3 prices.py chart sv08.5-161 --svg umbreon.svg
+    python3 prices.py update OP01-060 OP07-079      # just these One Piece card ids
+    python3 prices.py add sealed/op18-booster-box 77.52 --name "OP-18 Booster Box" \\
+        --kind sealed --source user
+    python3 prices.py show OP01-060                  # history, a text sparkline, the quick trend
+    python3 prices.py chart OP01-060 --svg doflamingo.svg
     python3 prices.py movers --days 7               # biggest % changes over a week
 
 Common flags: --dir DIR (the data folder, default cards), --today YYYY-MM-DD
@@ -14,34 +14,36 @@ Common flags: --dir DIR (the data folder, default cards), --today YYYY-MM-DD
 
 cards/prices.csv, one row per item per day per source:
     date,item_id,name,kind,variant,source,price_usd,price_eur
-  kind      card (a TCGdex card id like sv08.5-161) or sealed (sealed/<slug>)
-  variant   the TCGplayer variant priced: holofoil, normal, reverse-holofoil, ...
-  source    tcgplayer-market   TCGplayer market price (USD) via TCGdex
-            cardmarket-trend   only when TCGdex has no TCGplayer price (EUR only)
+  kind      card (an OPTCG card id like OP01-060) or sealed (sealed/<slug>)
+  variant   the printing priced: manga, parallel or regular
+  source    optcg-market   OPTCG API market price (USD, TCGplayer market)
             ebay-sold, tcgplayer-sold, user, ...   rows you add yourself
+  price_eur stays empty: the free One Piece APIs have no EUR feed (add your own
+            Cardmarket rows with `add --eur`)
 
-update: fetches https://api.tcgdex.net/v2/en/cards/{id} for each card, takes the
-TCGplayer market price of the holofoil variant if there is one, else normal,
-else reverse holofoil, else any variant with a market price (a variant in
-collection.csv or watchlist.txt wins), and the Cardmarket trend in EUR for the
-same print (trend-holo for a reverse holo). It skips a card that already has
-today's TCGdex row, so running it twice a day adds nothing. TCGdex refreshes
-prices about once a day; the tool reuses a fetched card for up to 6 hours.
+update: fetches https://optcgapi.com/api/sets/card/{id}/ for each card, which
+returns one row per printing of that card; it takes the market price of the
+manga variant if there is one, else parallel, else regular (a variant in
+collection.csv or watchlist.txt wins). It skips a card that already has
+today's OPTCG row, so running it twice a day adds nothing. The API refreshes
+prices daily (date_scraped on every row); the tool reuses a fetched card for
+up to 6 hours.
 
-watchlist.txt: one TCGdex card id per line, an optional variant after it, # for
-comments. Sealed items (sealed/...) are skipped by update: no free API prices
-sealed product, so add those with `add` from sold listings you read.
+watchlist.txt: one card id per line (OP01-060), an optional variant after it
+(manga | parallel | regular), # for comments. Sealed items (sealed/...) are
+skipped by update: no free API prices sealed product, so add those with
+`add` from sold listings you read.
 
 show / chart / movers use the USD prices. Several rows for one item on one
 day (three sold listings, say) are averaged into one point. With less than 7
-days of history, show also prints Cardmarket's own 1-, 7- and 30-day averages
-from TCGdex as a quick trend.
+days of history, show also prints the API's own 13-day price history as a
+quick trend (https://optcgapi.com/api/sets/card/twoweeks/{id}/).
 
 Prices are what recent sales averaged. They are not what you net after fees
 and postage, and they do not predict tomorrow's price. Not financial advice.
 
-Network: every call goes through http_get() (User-Agent card-skill/1.0, 20 s
-timeout). On 403 or 429 the tool stops: no retries, no other user agents.
+Network: every call goes through http_get() (User-Agent card-skill-op/1.0,
+20 s timeout). On 403 or 429 the tool stops: no retries, no other user agents.
 """
 
 import argparse
@@ -57,18 +59,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-API = "https://api.tcgdex.net/v2/en"
-UA = "card-skill/1.0 (+https://github.com/Jakeschincariol/card-skill)"
+API = "https://optcgapi.com/api"
+UA = "card-skill-op/1.0 (+https://github.com/MaxenceCrvlh/card-skill-op)"
 TIMEOUT = 20
 PAUSE = 0.3
-RETRY_WAIT = 2.0   # one retry when TCGdex answers 5xx
+RETRY_WAIT = 2.0   # one retry when the API answers 5xx
 HOUR = 3600
 PRICE_TTL = 24 * HOUR     # show: a cached card is fine for a day
 UPDATE_TTL = 6 * HOUR     # update: we want today's price
 
 HEADER = ["date", "item_id", "name", "kind", "variant", "source", "price_usd", "price_eur"]
-VARIANT_ORDER = ("holofoil", "normal", "reverse-holofoil")
-TCGDEX_SOURCES = ("tcgplayer-market", "cardmarket-trend")
+VARIANT_ORDER = ("manga", "parallel", "regular")
+API_SOURCES = ("optcg-market",)
 SPARKS = u"▁▂▃▄▅▆▇█"
 
 
@@ -111,16 +113,16 @@ _last_call = [0.0]
 
 
 def cache_key(url):
-    """api.tcgdex.net/v2/en/cards/sv08.5-161 -> en_cards_sv08.5-161.json (the same in every card tool)."""
+    """optcgapi.com/api/sets/card/OP01-060/ -> sets_card_OP01-060.json (the same in every card tool)."""
     p = urllib.parse.urlparse(url)
-    raw = p.path.replace("/v2/", "", 1)
+    raw = p.path.replace("/api/", "", 1)
     if p.query:
         raw += "_" + urllib.parse.unquote(p.query)
     return re.sub(r"[^A-Za-z0-9.=-]+", "_", raw).strip("_") + ".json"
 
 
 def _get_once_more(url):
-    """http_get, with ONE more try after RETRY_WAIT seconds when TCGdex is briefly down
+    """http_get, with ONE more try after RETRY_WAIT seconds when the API is briefly down
     (5xx or no connection). Never for 403/429/404."""
     try:
         return http_get(url)
@@ -133,7 +135,7 @@ def _get_once_more(url):
 
 def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
     """GET JSON through the cache. Stops on 403/429; NotFound on 404."""
-    path = os.path.join(cache_dir, "tcgdex", cache_key(url)) if cache_dir else None
+    path = os.path.join(cache_dir, "optcg", cache_key(url)) if cache_dir else None
     have = path and os.path.isfile(path)
     if have and not refresh and time.time() - os.path.getmtime(path) < ttl:
         with open(path, "rb") as fh:
@@ -146,15 +148,15 @@ def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
         body = _get_once_more(url)
     except HttpError as exc:
         if exc.code in (403, 429):
-            raise PriceError("TCGdex answered %s for %s. Stopping here (no retries around a "
+            raise PriceError("OPTCG API answered %s for %s. Stopping here (no retries around a "
                              "block). Wait a while and run it again." % (exc.code, url))
         if exc.code == 404:
-            raise NotFound("TCGdex has no card at %s (404). Check the id." % url)
-        raise PriceError("TCGdex did not answer (%s). Try again later." % exc)
+            raise NotFound("OPTCG API has no card at %s (404). Check the id." % url)
+        raise PriceError("OPTCG API did not answer (%s). Try again later." % exc)
     try:
         data = json.loads(body.decode("utf-8"))
     except ValueError:
-        raise PriceError("TCGdex sent something that is not JSON for %s" % url)
+        raise PriceError("OPTCG API sent something that is not JSON for %s" % url)
     if path:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as fh:
@@ -163,67 +165,71 @@ def fetch_json(url, cache_dir=None, ttl=PRICE_TTL, refresh=False):
 
 
 def card_url(card_id):
-    return "%s/cards/%s" % (API, urllib.parse.quote(card_id))
+    return "%s/sets/card/%s/" % (API, urllib.parse.quote(card_id))
+
+
+def trend_url(card_id):
+    return "%s/sets/card/twoweeks/%s/" % (API, urllib.parse.quote(card_id))
 
 
 # ---------------------------------------------------------------- prices from a card
 
-def pricing_of(card):
-    pricing = card.get("pricing") or {}
-    if not pricing:
-        for v in card.get("variants_detailed") or []:
-            if v.get("pricing"):
-                return v["pricing"]
-    return pricing
+def variant_of(row):
+    """The printing a returned row is: manga, parallel or regular. Pure."""
+    name = (row.get("card_name") or "").lower()
+    if "manga" in name:
+        return "manga"
+    if "parallel" in name:
+        return "parallel"
+    return "regular"
 
 
-def pick_price(card, prefer=None):
-    """{"variant", "usd", "eur", "updated", "cardmarket"} for one TCGdex card. Pure."""
-    pricing = pricing_of(card)
-    tp = pricing.get("tcgplayer") or {}
+def pick_price(rows, prefer=None):
+    """{"variant", "usd", "updated", "row"} for one card's OPTCG rows (a list, one per
+    printing). The preferred variant wins, else the VARIANT_ORDER. Pure."""
     have = {}
-    for k, v in tp.items():
-        if isinstance(v, dict) and v.get("marketPrice"):
-            have[k] = float(v["marketPrice"])
+    for r in rows or []:
+        v = variant_of(r)
+        if r.get("market_price") is not None:
+            have[v] = r
     variant = None
     for k in ([prefer] if prefer else []) + list(VARIANT_ORDER) + sorted(have):
         if k in have:
             variant = k
             break
-    cm = pricing.get("cardmarket") or {}
-    if variant == "reverse-holofoil":
-        eur = cm.get("trend-holo") or cm.get("avg-holo")
-    else:
-        eur = cm.get("trend") or cm.get("avg")
-    return {"variant": variant or "", "usd": have.get(variant) if variant else None,
-            "eur": float(eur) if eur else None, "updated": (tp.get("updated") or "")[:10],
-            "tcgplayer": tp.get(variant) if variant else None, "cardmarket": cm}
+    row = have.get(variant)
+    return {"variant": variant or "", "usd": float(row["market_price"]) if row else None,
+            "updated": (row.get("date_scraped") or "")[:10] if row else "", "row": row}
 
 
-def row_for_card(card, today, prefer=None):
-    """One prices.csv row for a TCGdex card, or None if TCGdex has no price for it."""
-    p = pick_price(card, prefer)
-    if p["usd"] is not None:
-        source = "tcgplayer-market"
-    elif p["eur"] is not None:
-        source = "cardmarket-trend"
-    else:
+def row_for_card(rows, today, prefer=None):
+    """One prices.csv row for a card's OPTCG rows, or None if it has no price."""
+    p = pick_price(rows, prefer)
+    if p["usd"] is None:
         return None
-    return {"date": today.isoformat(), "item_id": card.get("id"), "name": card.get("name") or "",
-            "kind": "card", "variant": p["variant"], "source": source,
-            "price_usd": "" if p["usd"] is None else "%.2f" % p["usd"],
-            "price_eur": "" if p["eur"] is None else "%.2f" % p["eur"]}
+    row = p["row"]
+    return {"date": today.isoformat(), "item_id": row.get("card_set_id"),
+            "name": row.get("card_name") or "", "kind": "card", "variant": p["variant"],
+            "source": "optcg-market", "price_usd": "%.2f" % p["usd"], "price_eur": ""}
 
 
-def quick_trend(card):
-    """Cardmarket's own averages from TCGdex: a trend before you have history."""
-    p = pick_price(card)
-    cm = p["cardmarket"] or {}
-    holo = "-holo" if p["variant"] == "reverse-holofoil" else ""
-    vals = dict((k, cm.get(k + holo)) for k in ("avg1", "avg7", "avg30", "trend", "low"))
-    out = {"eur": vals, "tcgplayer": p["tcgplayer"], "variant": p["variant"], "change_7_vs_30": None}
-    if vals.get("avg7") and vals.get("avg30"):
-        out["change_7_vs_30"] = 100.0 * (vals["avg7"] - vals["avg30"]) / vals["avg30"]
+def quick_trend(rows):
+    """The API's own 13-day market-price history for the preferred printing:
+    a trend before you have your own history. Pure."""
+    p = pick_price(rows)
+    out = {"usd_days": {}, "variant": p["variant"], "change_13_vs_7": None}
+    for r in rows or []:
+        if variant_of(r) != p["variant"]:
+            continue
+        for k, v in r.items():
+            m = re.match(r"Day(\d+)_Market_Price$", k)
+            if m and v is not None:
+                out["usd_days"][int(m.group(1))] = float(v)
+    days = sorted(out["usd_days"])
+    if len(days) >= 8:
+        d7, d13 = out["usd_days"][min(days)], out["usd_days"][max(days)]
+        if d13:
+            out["change_13_vs_7"] = 100.0 * (d7 - d13) / d13
     return out
 
 
@@ -459,7 +465,7 @@ def do_update(data_dir, ids, today, refresh=False):
     path = os.path.join(data_dir, "prices.csv")
     rows = read_rows(path)
     done = set((r["item_id"]) for r in rows
-               if r.get("date") == today.isoformat() and r.get("source") in TCGDEX_SOURCES)
+               if r.get("date") == today.isoformat() and r.get("source") in API_SOURCES)
     cache_dir = os.path.join(data_dir, "cache")
     added, skipped, failed = [], [], []
     try:
@@ -477,12 +483,12 @@ def do_update(data_dir, ids, today, refresh=False):
                 continue
             row = row_for_card(card, today, prefer)
             if row is None:
-                failed.append((iid, "TCGdex has no price for it"))
+                failed.append((iid, "OPTCG API has no price for it"))
                 continue
             added.append(row)
             done.add(iid)
     finally:
-        append_rows(path, added)    # keep what we got even if TCGdex stops us halfway
+        append_rows(path, added)    # keep what we got even if the API stops us halfway
     return {"added": added, "skipped": skipped, "failed": failed}
 
 
@@ -529,19 +535,16 @@ def render_show(item_id, rows, pts, trend):
         if st["off_high_pct"]:
             lines.append("  %.1f%% under its high" % -st["off_high_pct"])
     if trend:
-        e = trend["eur"]
+        days = trend.get("usd_days") or {}
         lines.append("")
-        lines.append("  Quick trend (Cardmarket via TCGdex, EUR, %s):" % (trend["variant"] or "card"))
-        lines.append("    1-day avg %s   7-day avg %s   30-day avg %s   trend %s" % tuple(
-            "%.2f" % e[k] if e.get(k) else "n/a" for k in ("avg1", "avg7", "avg30", "trend")))
-        if trend["change_7_vs_30"] is not None:
-            lines.append("    7-day vs 30-day average: %+.1f%% (%s)" % (
-                trend["change_7_vs_30"], "rising" if trend["change_7_vs_30"] > 0 else "falling"))
-        tp = trend.get("tcgplayer") or {}
-        if tp:
-            lines.append("    TCGplayer today: market %s, low %s, mid %s" % tuple(
-                money(tp[k]) if tp.get(k) else "n/a" for k in ("marketPrice", "lowPrice",
-                                                               "midPrice")))
+        lines.append("  Quick trend (OPTCG API 13-day market price, USD, %s):" % (trend["variant"] or "card"))
+        if days:
+            ks = sorted(days)
+            lines.append("    oldest %s (Day%d)   newest %s (Day%d)" % (
+                money(days[ks[-1]]), ks[-1], money(days[ks[0]]), ks[0]))
+        if trend.get("change_13_vs_7") is not None:
+            lines.append("    13-day vs 7-day ago: %+.1f%% (%s)" % (
+                trend["change_13_vs_7"], "rising" if trend["change_13_vs_7"] > 0 else "falling"))
     lines.append("")
     lines.append("Past prices do not predict the next one. Not financial advice.")
     return "\n".join(lines) + "\n"
@@ -555,8 +558,8 @@ def build_parser():
     ap = argparse.ArgumentParser(description="Price Tracker: every card's price, charted.")
     sub = ap.add_subparsers(dest="cmd")
 
-    p = sub.add_parser("update", parents=[common], help="today's TCGdex prices -> prices.csv")
-    p.add_argument("ids", nargs="*", help="TCGdex card ids (default: collection + watchlist)")
+    p = sub.add_parser("update", parents=[common], help="today's OPTCG prices -> prices.csv")
+    p.add_argument("ids", nargs="*", help="One Piece card ids (default: collection + watchlist)")
     p.add_argument("--refresh", action="store_true", help="ignore the cache")
 
     p = sub.add_parser("add", parents=[common], help="add a price you read yourself")
@@ -573,7 +576,7 @@ def build_parser():
     p.add_argument("item_id")
     p.add_argument("--days", type=int)
     p.add_argument("--source")
-    p.add_argument("--no-fetch", action="store_true", help="do not ask TCGdex for the quick trend")
+    p.add_argument("--no-fetch", action="store_true", help="do not ask the API for the quick trend")
 
     p = sub.add_parser("chart", parents=[common], help="an SVG line chart")
     p.add_argument("item_id")
@@ -651,8 +654,8 @@ def run(args):
         trend = None
         if len(pts) < 7 and not args.no_fetch and not args.item_id.startswith("sealed/"):
             try:
-                card = fetch_json(card_url(args.item_id), os.path.join(args.dir, "cache"), PRICE_TTL)
-                trend = quick_trend(card)
+                rows = fetch_json(trend_url(args.item_id), os.path.join(args.dir, "cache"), PRICE_TTL)
+                trend = quick_trend(rows)
             except PriceError as exc:
                 sys.stderr.write("quick trend unavailable: %s\n" % exc)
         if args.json:

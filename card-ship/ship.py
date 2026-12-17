@@ -8,8 +8,8 @@ postage: you buy the label on the marketplace or a label service.
     python3 ship.py pack --value 1250                        # a single card
     python3 ship.py pack --value 84.99 --kind sealed --product etb
     python3 ship.py pack --value 12 --marketplace tcgplayer
-    python3 ship.py log sv08.5-161 --value 1077.81 --order-ref 27-14052-88731
-    python3 ship.py shipped sv08.5-161 --tracking 9400111202555842761234 [--postage 6.45]
+    python3 ship.py log OP01-121 --value 100.13 --order-ref 27-14052-88731
+    python3 ship.py shipped OP01-121 --tracking 9400111202555842761234 [--postage 6.45]
     python3 ship.py due [--today 2026-12-07]
     python3 ship.py list
     add --dir DIR (data folder, default cards), --json, --today YYYY-MM-DD

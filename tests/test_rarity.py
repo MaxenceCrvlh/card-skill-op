@@ -15,12 +15,8 @@ chase.RETRY_WAIT = 0
 
 HERE = os.path.join(FIX, "card-rarity")
 RATES = os.path.join(ROOT, "card-rarity", "rates.example.json")
-# the rarity names TCGdex used on 2026-12-02 (https://api.tcgdex.net/v2/en/rarities)
-TCGDEX_RARITIES = {"ACE SPEC Rare", "Amazing Rare", "Black White Rare", "Classic Collection", "Common",
-                   "Crown", "Double rare", "Full Art Trainer", "Hyper rare", "Illustration rare",
-                   "Mega Attack Rare", "Mega Hyper Rare", "Radiant Rare", "Rare", "Secret Rare",
-                   "Shiny Ultra Rare", "Shiny rare", "Special illustration rare", "Ultra Rare",
-                   "Uncommon"}
+# One Piece TCG rarity codes (OPTCG API /api/sets/{id}/ rows)
+OPTCG_RARITIES = {"C", "UC", "R", "SR", "L", "SEC", "SP CARD", "TR", "P"}
 
 
 def fixture(name):
@@ -61,26 +57,33 @@ class Base(unittest.TestCase):
 
 
 class Logic(unittest.TestCase):
-    def test_price_prefers_holofoil_and_matches_cardmarket_print(self):
-        p = chase.pick_price(fixture("en_cards_sv08.5-161.json"))
-        self.assertEqual((p["variant"], p["usd"], p["eur"]), ("holofoil", 1077.81, 1289.68))
-        self.assertEqual(p["updated"], "2026-12-02")
-        card = {"pricing": {"tcgplayer": {"reverse-holofoil": {"marketPrice": 0.22},
-                                          "normal": {"marketPrice": 0.13}},
-                            "cardmarket": {"trend": 0.03, "trend-holo": 0.05}}}
-        self.assertEqual(chase.pick_price(card)["variant"], "normal")
-        del card["pricing"]["tcgplayer"]["normal"]
-        p = chase.pick_price(card)
-        self.assertEqual((p["variant"], p["usd"], p["eur"]), ("reverse-holofoil", 0.22, 0.05))
-        empty = chase.pick_price({"pricing": {"tcgplayer": None, "cardmarket": None}})
-        self.assertEqual((empty["variant"], empty["usd"], empty["eur"]), ("", None, None))
+    def test_variant_of_reads_the_printing_from_the_name(self):
+        self.assertEqual(chase.variant_of({"card_name": "Shanks"}), "regular")
+        self.assertEqual(chase.variant_of({"card_name": "Shanks (Parallel)"}), "parallel")
+        self.assertEqual(chase.variant_of({"card_name": "Shanks (Parallel) (Manga) (Alternate Art)"}), "manga")
+        self.assertEqual(chase.variant_of({}), "regular")
 
-    def test_secret_rares_are_numbered_above_the_official_count(self):
-        self.assertTrue(chase.is_secret("161", 131))
-        self.assertFalse(chase.is_secret("131", 131))
-        self.assertFalse(chase.is_secret("006", 131))
-        self.assertFalse(chase.is_secret("TG01", 30))
-        self.assertFalse(chase.is_secret("161", None))
+    def test_priced_row_prefers_manga_then_parallel_then_regular(self):
+        rows = fixture("sets_card_OP01-120.json") if False else None  # card rows live in card-price fixtures
+        rows = json.load(open(os.path.join(FIX, "card-price", "sets_card_OP01-120.json"), encoding="utf-8"))
+        p = chase.priced_row(rows)
+        self.assertEqual((p["card_name"], p["market_price"]), ("Shanks (Parallel) (Manga) (Alternate Art)", 1532.8))
+        p = chase.priced_row(rows, prefer="regular")
+        self.assertEqual((p["card_name"], p["market_price"]), ("Shanks", 4.18))
+        p = chase.priced_row(rows, prefer="parallel")
+        self.assertEqual(p["market_price"], 70.43)
+        empty = chase.priced_row([{"card_name": "Nami (Parallel)", "market_price": None}])
+        self.assertIsNone(empty)
+
+    def test_local_number_and_card_view(self):
+        self.assertEqual(chase.local_number({"card_set_id": "OP01-121"}), 121)
+        self.assertEqual(chase.local_number({"card_set_id": "OP01-001"}), 1)
+        self.assertIsNone(chase.local_number({"card_set_id": "bogus"}))
+        row = fixture("sets_filtered_set_id=OP-01_rarity=SEC.json")[0]
+        v = chase.card_view(row)
+        self.assertEqual((v["id"], v["name"], v["local_id"], v["rarity"], v["variant"], v["usd"]),
+                         ("OP01-121", "Yamato", 121, "SEC", "regular", 4.77))
+        self.assertEqual(v["updated"], "2026-12-16")
 
     def test_pull_rates_in_three_spellings(self):
         self.assertAlmostEqual(chase.chance_per_pack({"one_in": 45}), 1 / 45.0)
@@ -106,95 +109,104 @@ class Logic(unittest.TestCase):
         self.assertEqual([c["id"] for c in chase.rank_cards(cards)], ["c", "b", "a"])
         self.assertEqual([c["id"] for c in chase.rank_cards(cards, 1)], ["c"])
 
-    def test_tier_urls_use_exact_match_and_match_the_cache(self):
-        url = chase.tier_url("sv08.5", "Special illustration rare")
-        self.assertIn("set.id=eq:sv08.5&rarity=eq:Special%20illustration%20rare", url)
-        self.assertEqual(chase.cache_key(url),
-                         "en_cards_set.id=eq_sv08.5_rarity=eq_Special_illustration_rare.json")
+    def test_tier_urls_use_the_filtered_endpoint_and_match_the_cache(self):
+        url = chase.tier_url("OP-01", "SP CARD")
+        self.assertEqual(url, "https://optcgapi.com/api/sets/filtered/?set_id=OP-01&rarity=SP%20CARD")
+        self.assertEqual(chase.cache_key(url), "sets_filtered_set_id=OP-01_rarity=SP_CARD.json")
+        self.assertEqual(chase.cache_key(chase.tier_url("OP-01", "SEC")),
+                         "sets_filtered_set_id=OP-01_rarity=SEC.json")
 
 
-class PrismaticEvolutions(Base):
+class RomanceDawn(Base):
     def test_scan_finds_the_rare_tiers(self):
-        info, found = chase.scan_set("sv08.5", chase.CHASE_TIERS, self.cache)
-        self.assertEqual(info["name"], "Prismatic Evolutions")
-        self.assertEqual((info["official"], info["total"], info["release"]), (131, 180, "2025-01-17"))
-        self.assertEqual(dict((t, len(c)) for t, c in found.items()),
-                         {"Hyper rare": 5, "Special illustration rare": 6, "Ultra Rare": 3,
-                          "ACE SPEC Rare": 2, "Double rare": 3})
+        info, found = chase.scan_set("OP01", chase.CHASE_TIERS, self.cache)
+        self.assertEqual(info["name"], "Romance Dawn")
+        self.assertEqual(info["id"], "OP-01")
+        self.assertEqual(info["cards"], 154)
+        # SP CARD and TR answer 404 on this set: the tool reads that as an empty tier
+        self.assertEqual(dict((t, len(c)) for t, c in found.items()), {"SEC": 5, "L": 16, "SR": 20})
 
-    def test_umbreon_tops_the_chase_list(self):
-        info, found = chase.scan_set("sv08.5", chase.CHASE_TIERS, self.cache)
+    def test_shanks_tops_the_chase_list(self):
+        info, found = chase.scan_set("OP01", chase.CHASE_TIERS, self.cache)
         top = chase.rank_cards([c for cs in found.values() for c in cs], 3)
-        self.assertEqual([(c["id"], c["name"], c["usd"]) for c in top],
-                         [("sv08.5-161", "Umbreon ex", 1077.81), ("sv08.5-156", "Sylveon ex", 340.32),
-                          ("sv08.5-144", "Leafeon ex", 236.42)])
-        self.assertTrue(all(c["secret"] for c in top))
-        self.assertEqual(top[0]["rarity"], "Special illustration rare")
+        self.assertEqual([(c["id"], c["name"], c["usd"], c["variant"]) for c in top],
+                         [("OP01-120", "Shanks (Parallel) (Manga) (Alternate Art)", 1532.8, "manga"),
+                          ("OP01-001", "Roronoa Zoro (001) (Parallel)", 644.09, "parallel"),
+                          ("OP01-002", "Trafalgar Law (002) (Parallel)", 471.12, "parallel")])
+        self.assertEqual(top[0]["rarity"], "SEC")
         text = chase.render_set(info, found, 3)
-        self.assertIn("Umbreon ex", text)
-        self.assertIn("1,077.81", text)
-        self.assertIn("SECRET", text)
+        self.assertIn("Shanks", text)
+        self.assertIn("1,532.80", text)
+        self.assertIn("SEC", text)
 
     def test_set_command_json(self):
-        code, out, _ = run("set", "sv08.5", "--dir", self.dir, "--top", "2", "--json")
+        code, out, _ = run("set", "OP-01", "--dir", self.dir, "--top", "2", "--json")
         self.assertEqual(code, 0)
         res = json.loads(out)
-        self.assertEqual([c["id"] for c in res["top"]], ["sv08.5-161", "sv08.5-156"])
-        self.assertEqual(res["tiers"]["Hyper rare"], 5)
+        self.assertEqual([c["id"] for c in res["top"]], ["OP01-120", "OP01-001"])
+        self.assertEqual(res["tiers"]["SEC"], 5)
 
     def test_tiers_command_needs_no_prices(self):
-        code, out, _ = run("tiers", "sv08.5", "--dir", self.dir)
+        code, out, _ = run("tiers", "OP-01", "--dir", self.dir)
         self.assertEqual(code, 0)
-        self.assertIn("Special illustration rare", out)
-        self.assertFalse(any("/cards/sv08.5-" in u for u in self.calls))
+        self.assertIn("SEC", out)
+        self.assertIn("L", out)
+        self.assertFalse(any("/sets/card/" in u for u in self.calls))
 
     def test_expected_value_per_pack_with_the_example_rates(self):
-        code, out, _ = run("ev", "sv08.5", "--dir", self.dir, "--rates", RATES,
+        code, out, _ = run("ev", "OP-01", "--dir", self.dir, "--rates", RATES,
                            "--pack-price", "4.99", "--json")
         self.assertEqual(code, 0)
         res = json.loads(out)
-        sir = [1077.81, 340.32, 236.42, 206.79, 206.0, 14.32]
-        hyper = [4.39, 7.71, 6.89, 38.69, 7.79]
+        sec = fixture("sets_filtered_set_id=OP-01_rarity=SEC.json")
+        sec_avg = sum(r["market_price"] for r in sec) / len(sec)
+        hyper = fixture("sets_filtered_set_id=OP-01_rarity=L.json")
+        sr = fixture("sets_filtered_set_id=OP-01_rarity=SR.json")
         rows = dict((r["tier"], r) for r in res["rows"])
-        self.assertAlmostEqual(rows["Special illustration rare"]["avg_usd"], sum(sir) / 6)
-        self.assertAlmostEqual(rows["Hyper rare"]["ev_usd"], sum(hyper) / 5 / 180)
-        self.assertIsNone(rows["Double rare"]["ev_usd"])
-        self.assertEqual(res["left_out"], ["Double rare (no published rate)"])
+        self.assertAlmostEqual(rows["SEC"]["avg_usd"], sec_avg)
+        self.assertAlmostEqual(rows["SEC"]["ev_usd"], sec_avg / 24)
+        self.assertAlmostEqual(rows["L"]["ev_usd"], sum(r["market_price"] for r in hyper) / len(hyper) / 12)
+        self.assertAlmostEqual(rows["SR"]["ev_usd"], sum(r["market_price"] for r in sr) / len(sr) / 8)
+        self.assertIsNone(rows["SP CARD"]["ev_usd"])
+        self.assertIsNone(rows["TR"]["ev_usd"])
+        self.assertEqual(res["left_out"], ["SP CARD (no published rate)", "TR (no published rate)"])
         total = sum(r["ev_usd"] for r in res["rows"] if r["ev_usd"] is not None)
         self.assertAlmostEqual(res["ev"], total)
         self.assertAlmostEqual(res["ev_pct_of_pack_price"], 100 * total / 4.99)
-        code, text, _ = run("ev", "sv08.5", "--dir", self.dir, "--rates", RATES, "--pack-price", "4.99")
+        code, text, _ = run("ev", "OP-01", "--dir", self.dir, "--rates", RATES, "--pack-price", "4.99")
         self.assertIn("ESTIMATES", text)
         self.assertIn("Not financial advice", text)
 
     def test_ev_warns_when_the_rates_are_for_another_set(self):
         rates = os.path.join(self.tmp, "r.json")
         with open(rates, "w") as fh:
-            json.dump({"set": "me06", "rates": {"Hyper rare": {"one_in": 100}}}, fh)
-        code, _, err = run("ev", "sv08.5", "--dir", self.dir, "--rates", rates)
+            json.dump({"set": "OP-05", "rates": {"SEC": {"one_in": 100}}}, fh)
+        code, _, err = run("ev", "OP-01", "--dir", self.dir, "--rates", rates)
         self.assertEqual(code, 0)
-        self.assertIn("rates for me06", err)
+        self.assertIn("rates for OP-05", err)
 
 
 class Politeness(Base):
-    def test_prices_expire_after_a_day_set_lists_after_a_week(self):
-        chase.scan_set("sv08.5", ["Hyper rare"], self.cache)
+    def test_the_cache_expires_after_a_week(self):
+        chase.scan_set("OP01", ["SEC"], self.cache)
         n = len(self.calls)
-        folder = os.path.join(self.cache, "tcgdex")
-        two_days = time.time() - 2 * chase.DAY
+        self.assertEqual(n, 3)          # allSets + the set + one tier; no per-card calls
+        folder = os.path.join(self.cache, "optcg")
+        two_days = time.time() - 8 * chase.DAY
         for name in os.listdir(folder):
             os.utime(os.path.join(folder, name), (two_days, two_days))
         self.calls[:] = []
-        chase.scan_set("sv08.5", ["Hyper rare"], self.cache)
-        self.assertEqual(len(self.calls), 5)          # the five cards, not the set or the tier
-        self.assertTrue(all("/cards/sv08.5-" in u for u in self.calls))
-        self.assertEqual(n, 7)
+        chase.scan_set("OP01", ["SEC"], self.cache)
+        self.assertEqual(len(self.calls), 3)   # everything was stale: fetched again
+        self.calls[:] = []
+        chase.scan_set("OP01", ["SEC"], self.cache)
+        self.assertEqual(len(self.calls), 0)   # fresh again: served from the cache
 
     def test_a_429_stops_the_scan(self):
         def blocked(url, headers=None):
             raise chase.HttpError(429, url)
         chase.http_get = blocked
-        code, _, err = run("set", "sv08.5", "--dir", self.dir)
+        code, _, err = run("set", "OP-01", "--dir", self.dir)
         self.assertEqual(code, 1)
         self.assertIn("429", err)
         self.assertIn("Stopping", err)
@@ -207,10 +219,10 @@ class Example(unittest.TestCase):
         self.assertIn("ESTIMATES", doc["label"])
         self.assertIn("ESTIMATES", doc["_note"])
         self.assertTrue(doc["source"].startswith("https://"))
-        self.assertEqual(doc["set"], "sv08.5")
-        self.assertTrue(set(doc["rates"]) <= TCGDEX_RARITIES)
-        self.assertEqual(doc["rates"]["Special illustration rare"], {"one_in": 45})
-        self.assertIsNone(doc["rates"]["Double rare"]["one_in"])
+        self.assertEqual(doc["set"], "OP-01")
+        self.assertTrue(set(doc["rates"]) <= OPTCG_RARITIES)
+        self.assertEqual(doc["rates"]["SEC"], {"one_in": 24})
+        self.assertIsNone(doc["rates"]["TR"]["one_in"])
 
 
 if __name__ == "__main__":

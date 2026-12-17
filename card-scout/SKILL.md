@@ -1,20 +1,21 @@
 ---
 name: card-scout
 description: >-
-  Drop Scout. Finds the rarest upcoming Pokémon card drops and ranks them.
-  Lists the newest English Pokémon TCG sets from TCGdex and flags new ones,
-  researches upcoming products (official pokemon.com news, Pokémon Center and
-  retailer pre-order pages first, community news second), records each one
-  with its source URL in cards/drops.json, and scores it 0 to 100 with a
-  formula anyone can read. Use when the user says "what's dropping", "upcoming
-  Pokémon sets", "new Pokémon cards coming out", "which drops are worth it",
-  "scout the next release", "add this pre-order", or on a weekly schedule.
+  Drop Scout. Finds the rarest upcoming One Piece TCG drops and ranks them.
+  Lists the newest English One Piece TCG sets from the OPTCG API and flags
+  new ones, researches upcoming products (official en.onepiece-cardgame.com
+  news and product pages, retailer pre-order pages first, community news
+  second), records each one with its source URL in cards/drops.json, and
+  scores it 0 to 100 with a formula anyone can read. Use when the user says
+  "what's dropping", "upcoming One Piece sets", "new One Piece cards coming
+  out", "which drops are worth it", "scout the next release", "add this
+  pre-order", or on a weekly schedule.
 argument-hint: "[sets | add | score]"
 ---
 
 # card-scout
 
-The Drop Scout keeps one list of upcoming Pokémon TCG products, each with the
+The Drop Scout keeps one list of upcoming One Piece TCG products, each with the
 page that proves it, and ranks them so the user spends attention on the few
 that matter. It finds and ranks. It never buys or reserves anything: worth-it
 drops go to `/card-stock`, and only `/card-snipe` can lead to a purchase, after
@@ -23,10 +24,10 @@ the user's yes.
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/scout.py" sets                      # newest English sets, NEW ones flagged
+python3 "${CLAUDE_SKILL_DIR}/scout.py" sets                      # newest sets, NEW ones flagged
 python3 "${CLAUDE_SKILL_DIR}/scout.py" sets --since 2026-06-01   # everything released since a date
-python3 "${CLAUDE_SKILL_DIR}/scout.py" add --name "..." --product etb --release 2027-02-06 \
-    --source https://... [--msrp 49.99] [--confirmed] [--signal chase_usd=302.85 ...]
+python3 "${CLAUDE_SKILL_DIR}/scout.py" add --name "OP-19 Booster Box" --set "OP-19" --product booster-box --release 2027-03-05 \
+    --source https://en.onepiece-cardgame.com/products/... [--msrp 119.99] [--confirmed] [--signal chase_usd=1532.80 ...]
 python3 "${CLAUDE_SKILL_DIR}/scout.py" score                     # score, write back, ranked table
 ```
 
@@ -39,28 +40,29 @@ Every command takes `--dir` (default `cards`), `--today YYYY-MM-DD` and `--json`
 | `cards/drops.json` | the drops and their scores (start from `drops.example.json` in this folder) |
 | `cards/state/seen-sets.json` | the sets already seen, so only new ones are flagged |
 | `cards/config.json` | `scout.worth_it_score` (default 75) and `scout.horizon_days` (default 90) |
-| `cards/cache/tcgdex/` | TCGdex responses, kept 7 days |
+| `cards/cache/optcg/` | OPTCG API and Bandai-site responses, kept 7 days |
 
 ## Step 1: what is out
 
-Run `sets`. It reads TCGdex's English set list, fetches the release date of the
-newest sets only, leaves out Pokémon TCG Pocket (digital) and flags any set not
-seen before as NEW. TCGdex lists released sets only. A NEW set means a release
-just happened: run `/card-rarity` on it.
+Run `sets`. It reads the OPTCG API's set list (`/api/allSets/`, free, no key)
+and takes release dates from Bandai's official English products pages
+(`https://en.onepiece-cardgame.com/products/?subcategory=boosters|decks|other`,
+where every product prints a `[CODE]` like `[OP-18]` and a Release Date),
+flags any set not seen before as NEW. A NEW set means a release just happened:
+run `/card-rarity` on it.
 
 ## Step 2: what is coming (the weekly research)
 
 Search in this order, and open every page you cite:
 
-1. **Official news.** pokemon.com news (`https://www.pokemon.com/us/pokemon-news`) and the press
-   site (`https://press.pokemon.com`). Set names, release dates, prerelease dates. A date here is
-   confirmed.
-2. **Pokémon Center product pages** (`pokemoncenter.com`). Exclusive products, pre-order dates,
-   the per-customer limit, sold-out status.
-3. **Retailer pre-order pages.** Target, Walmart, Best Buy, GameStop, local game stores, online
-   hobby shops. They prove a product exists and show its pre-order price and limit.
-4. **Community news** (PokeBeach, PokeGuardian, ICv2 and the like). Early reveals. These stay
-   rumours (`confirmed` false) until a page from 1 to 3 shows the product.
+1. **Official news.** Bandai's English site: `https://en.onepiece-cardgame.com/news/`
+   (announcements) and `/products/` (every upcoming product with its code and
+   Release Date). Set names, release dates. A date here is confirmed.
+2. **Retailer pre-order pages.** GameStop, Walmart, Target, Best Buy, Miniature
+   Market, local game stores, online hobby shops. They prove a product exists
+   and show its pre-order price and limit.
+3. **Community news** (TCG news sites and the like). Early reveals. These stay
+   rumours (`confirmed` false) until a page from 1 or 2 shows the product.
 
 Rules:
 
@@ -78,9 +80,9 @@ Rules:
 
 | signal | what it means | where it comes from |
 | --- | --- | --- |
-| `special_set` | a special set (Prismatic Evolutions, Ascended Heroes): short print window | the official announcement |
-| `chase_usd` | the top card's TCGplayer market price, USD | `/card-rarity`: `chase.py set <id> --top 1` on the set, or on the comparable previous set before release |
-| `exclusive` | sold by one store only (a Pokémon Center ETB, a Target exclusive) | the product page |
+| `special_set` | a special set (an Extra Booster like EB-06): short print window | the official announcement |
+| `chase_usd` | the top card's TCGplayer market price, USD | `/card-rarity`: `chase.py set <set id> --top 1` on the set, or on the comparable previous set before release |
+| `exclusive` | sold by one store only (a store-exclusive product) | the product page |
 | `limit_per_customer` | the store's per-customer limit (0 = none known) | the product page |
 | `preorders_sold_out` | pre-orders sold out at the official store or most big retailers | the product pages, news |
 | `prior_premium_pct` | how far over MSRP the comparable previous product sells now: (market or sold price minus MSRP) / MSRP x 100 | `/card-price`, plus that product's MSRP |
@@ -104,7 +106,7 @@ The score is the sum of these points, kept between 0 and 100:
 | limit per customer | 1 or 2: +10, 3 or 4: +5 |
 | pre-orders sold out | +15 |
 | comparable product over MSRP | 100% or more +20, 50% +15, 25% +10, 10% +5, under MSRP -10 |
-| product | booster box +10, ETB +8, bundle or collection +5, tin or blister +2 |
+| product | booster box +10, starter deck +8, bundle or collection +5, booster pack or promo +2 |
 | rumour (not confirmed) | -5 |
 
 A drop is **worth it** when its score reaches `scout.worth_it_score` (75) and it
@@ -112,47 +114,46 @@ releases between today and `scout.horizon_days` (90) from now. Released drops an
 drops further out are listed, never worth it. The tool writes `score`, `worth_it`
 and `why` (the points that added up) back into `cards/drops.json`.
 
-## Worked example (real output, 2 December 2026)
+## Worked example (real output, 16 December 2026)
 
 `sets`, first run in a new folder:
 
 ```
-       id       name                         released    series             cards (official/total)
-  NEW  me06     Delta Reign                  2026-11-06  Mega Evolution     103/141
-  NEW  30th-c   30th Classic Collection      2026-09-16  Mega Evolution     30/30
-  NEW  30th     30th Celebration             2026-09-16  Mega Evolution     128/161
-  NEW  me05     Pitch Black                  2026-07-17  Mega Evolution     84/120
+       id       name                          released
+  NEW  OP-18    The Dominance of God          2026-11-20
+  NEW  EB-05    Extra Booster 05              2026-10-24
+  NEW  OP-17    ...                           2026-08-28
   ...
 ```
 
-The research found four upcoming products and two recent ones (all in
-`drops.example.json`, each with its source). The chase signal is Delta Reign's
-top card, the Mega Rayquaza ex special illustration rare at $302.85 (from
-`/card-rarity`). `score`:
+(Release dates from en.onepiece-cardgame.com/products; the OPTCG API lists the
+sets but carries no dates.)
+
+The research found upcoming products and recent ones (each with its source in
+`cards/drops.json`). The chase signal is OP-01 Romance Dawn's top card, the manga
+Shanks OP01-120 at $1,532.80 (from `/card-rarity`). `score`:
 
 ```
-   #  score  worth  release      days  product      name
-   1     43  no     2027-02-06     66  etb          Mega Evolution: Flowing Fists Elite Trainer Box
-   2     30  no     2027-02-06     66  booster-box  Mega Evolution: Flowing Fists Booster Box (36 packs)
-   3      5  no     2027-02-12     72  collection   Mega Rayquaza ex Premium Tournament Collection
-   4      0  no     2027-01-29     58  tin          Wonderful Waters Mini Tin (5 designs)  (rumour)
-   5     58  no     2026-11-06    -26  etb          Delta Reign Pokémon Center Elite Trainer Box
-   6     23  no     2026-11-06    -26  etb          Delta Reign Elite Trainer Box
+   #  score  worth  release      days  product        name
+   1     65  no     2027-03-05     79  booster-box    OP-19 Booster Box
+   2     43  no     2027-01-29     44  booster-box    EB-06 Extra Booster Box
+   3     38  no     2026-12-18      2  starter-deck   ST-38 Starter Deck
+   4     58  no     2026-11-20    -26  booster-box    OP-18 The Dominance of God Booster Box
 
-  1. Mega Evolution: Flowing Fists Elite Trainer Box
-       +15 chase card $302.85
-       +5 limit 4 per customer
+  1. OP-19 Booster Box
+       +20 chase card $1,532.80
+       +10 limit 2 per customer
        +15 comparable product sells 55% over MSRP
-       +8 product: etb
-       under the 75-point bar
-       to fill: msrp
+       +10 product: booster-box
+       +10 exclusive to one store
+       ...
 ```
 
-Nothing is worth it yet. The Delta Reign Pokémon Center ETB (exclusive, limit 2,
-sold out on pre-order) scored highest at 58 but is already released, and no
-official page for a Flowing Fists Pokémon Center ETB was found on 2 December.
-Say so plainly. When that page appears, add it with its limit and sold-out
-status and score again.
+Nothing is worth it yet on this list: OP-19 scores 65 against the 75-point bar
+(two signals still to fill: pre-orders sold out and MSRP). The OP-18 box,
+already released 2026-11-20, is listed for comparison and never worth it.
+Say so plainly. When Bandai's page shows OP-19's MSRP and pre-order stock, add
+them and score again.
 
 ## On a schedule
 
@@ -172,8 +173,7 @@ worth-it drops to `/card-stock` to watch the stores.
 
 - The score ranks attention. It is not a forecast. Sealed product can sell under MSRP, and a past
   premium does not repeat on cue. Not financial advice.
-- TCGdex (https://tcgdex.dev) is a free community API. Release dates can differ by region; this
-  skill uses the English data.
+- The OPTCG API (https://optcgapi.com) is a free community API, no key needed; release dates come
+  from Bandai's official English site. Dates can differ by region; this skill uses the English data.
 - Dates, prices and limits change. Open the source again before you act on a drop.
-- Not affiliated with The Pokémon Company, Nintendo, TCGdex or any store. Pokémon and the
-  Pokémon TCG are trademarks of their owners, named here only to say what the data is about.
+- One Piece and the One Piece Card Game are trademarks of Eiichiro Oda / Shueisha / Toei Animation / Bandai Namco Entertainment. Not affiliated with the OPTCG API, TCGplayer, Cardmarket, eBay or any store named.

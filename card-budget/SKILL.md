@@ -1,14 +1,15 @@
 ---
 name: card-budget
 description: >-
-  Budget Keeper. Never spends past your limit. Checks every planned Pokémon TCG
-  purchase against your own rules before anything is bought: a monthly limit
-  (buys minus refunds, sales tax included), a per-item max, a max quantity per
-  product, a reserve you keep back, pre-orders on or off, and a blocked list.
-  Keeps the ledger of buys, sales, fees, shipping and refunds, and shows spent,
-  remaining and profit to date. Use when the user says "set my budget", "my
-  limit is $300 a month", "can I afford this", "how much have I spent", "log
-  this buy", "am I up", or before /card-snipe or /card-resale buys anything.
+  Budget Keeper. Never spends past your limit. Checks every planned One Piece
+  TCG purchase against your own rules before anything is bought: a monthly
+  limit (buys minus refunds, sales tax included), a per-item max, a max
+  quantity per product, a reserve you keep back, pre-orders on or off, and a
+  blocked list. Keeps the ledger of buys, sales, fees, shipping and refunds,
+  and shows spent, remaining and profit to date. Use when the user says "set
+  my budget", "my limit is $300 a month", "can I afford this", "how much have
+  I spent", "log this buy", "am I up", or before /card-snipe or /card-resale
+  buys anything.
 argument-hint: "[check | log | status]"
 ---
 
@@ -22,11 +23,11 @@ for that order: it is not shown to the user for a yes and nothing is bought.
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "Pokémon Day 2027 Collection" --qty 2 --price 14.99
-python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/x --qty 1 --price 59.99 --preorder
-python3 "${CLAUDE_SKILL_DIR}/budget.py" log buy --name "..." --item-id sealed/x --qty 2 --price 14.99 --amount 32.38 --store "Pokémon Center"
-python3 "${CLAUDE_SKILL_DIR}/budget.py" log sell --name "..." --item-id sealed/x --qty 1 --price 45 --store eBay
-python3 "${CLAUDE_SKILL_DIR}/budget.py" log fee --name "eBay fees" --amount 6.12
+python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "ST-38 Starter Deck" --qty 2 --price 11.99
+python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/op19-booster-box --qty 1 --price 119.99 --preorder
+python3 "${CLAUDE_SKILL_DIR}/budget.py" log buy --name "..." --item-id sealed/op19-booster-box --qty 2 --price 119.99 --amount 259.18 --store "GameStop"
+python3 "${CLAUDE_SKILL_DIR}/budget.py" log sell --name "..." --item-id OP01-120 --qty 1 --price 1532.80 --store eBay
+python3 "${CLAUDE_SKILL_DIR}/budget.py" log fee --name "eBay fees" --amount 203.50
 python3 "${CLAUDE_SKILL_DIR}/budget.py" status
 ```
 
@@ -65,7 +66,7 @@ A key the user leaves out uses the default, and the tool prints
 ## Step 2: check before anything is bought
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/... --qty 2 --price 14.99 --store "..."
+python3 "${CLAUDE_SKILL_DIR}/budget.py" check --name "..." --item-id sealed/... --qty 2 --price 11.99 --store "..."
 ```
 
 | rule | blocks when |
@@ -89,7 +90,9 @@ change themselves.
 ## Step 3: log what happened
 
 - After a buy: card-snipe's `bought` logs it for you. A buy made outside the
-  pack: `log buy ... --amount <receipt total>`.
+  pack: `log buy ... --amount <receipt total>`. US stores that carry One Piece
+  TCG include GameStop, Walmart, Target, Best Buy, Miniature Market and local
+  game stores; put the real store in `--store`.
 - After a sale: `log sell` with the gross price, then `log fee` for the
   marketplace fees and `log ship` for the label (card-resale and card-ship do
   this when they are used).
@@ -107,26 +110,26 @@ counted as profit or loss: it is only worth what it sells for.
 
 ## Example
 
-Planning two Pokémon Day 2027 Collections ($14.99 MSRP each, release January
-29, 2027, per ICv2:
-https://icv2.com/articles/markets/view/63870/pokemon-day-2027-collection-hits-preorder;
-check current) with the example config, on 2 December 2026:
+Planning two ST-38 Starter Decks ($11.99 MSRP each, release December 18,
+2026, per Bandai's official site:
+https://en.onepiece-cardgame.com/products/?subcategory=decks — check current)
+with the example config, on 2 December 2026:
 
 ```
-PASS  2 x Pokémon Day 2027 Collection at $14.99 each (Pokémon Center)
-  total             $32.38 incl. 8% sales tax (estimate)
+PASS  2 x ST-38 Starter Deck at $11.99 each (GameStop)
+  total             $25.90 incl. 8% sales tax (estimate)
   spent this month  $0.00 of $300.00 in December 2026
-  left after this   $267.62
+  left after this   $274.10
 Within your budget. This is a rules check, not a yes: nothing is bought until you say yes.
 ```
 
-A third box is blocked by the quantity rule:
+A third deck is blocked by the quantity rule:
 
 ```
-BLOCK  3 x Pokémon Day 2027 Collection at $14.99 each (Pokémon Center)
-  total             $48.57 incl. 8% sales tax (estimate)
+BLOCK  3 x ST-38 Starter Deck at $11.99 each (GameStop)
+  total             $38.85 incl. 8% sales tax (estimate)
   spent this month  $0.00 of $300.00 in December 2026
-  left after this   $251.43
+  left after this   $261.15
   - quantity: 3 is over your max of 2 per product
 Blocked. Nothing over your limits gets bought. Change the plan or, if you decide to, your rules.
 ```
@@ -157,3 +160,6 @@ bank details. A PASS only means the purchase may be shown to the user.
   store's checkout screen is the one that counts.
 - Nothing is bought or sold without the user's explicit yes in the chat for
   that exact order (item, quantity, store, total).
+- One Piece and the One Piece Card Game are trademarks of Eiichiro Oda /
+  Shueisha / Toei Animation / Bandai Namco Entertainment. Not affiliated with
+  the OPTCG API, TCGplayer, eBay or any store named.

@@ -1,8 +1,8 @@
-Where these fixtures come from (built 2026-12-02):
+Where these fixtures come from (built 2026-12-16):
 
-tcgdex-card-*.json, tcgdex-set-sv08.5.json  real TCGdex responses fetched 2026-12-02
-                            (api.tcgdex.net/v2/en/cards/{id} and /sets/sv08.5), unchanged.
+sets_card_*.json, sets_OP-01.json   real OPTCG API responses fetched 2026-12-16
+                            (optcgapi.com/api/sets/card/{id} and /api/sets/OP-01), card_text trimmed.
 collection.csv              an example binder written by binder.py add: real cards and product, made-up
                             costs and dates.
-prices.csv                  written by card-price: the 2026-12-02 rows are real TCGplayer market prices;
+prices.csv                  written by card-price: the 2026-12-02 rows are real OPTCG market prices;
                             every earlier row is made-up example history.

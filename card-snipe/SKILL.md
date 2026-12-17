@@ -1,7 +1,7 @@
 ---
 name: card-snipe
 description: >-
-  Release Sniper. Gets Pokémon TCG products on release for you, with your yes.
+  Release Sniper. Gets One Piece TCG products on release for you, with your yes.
   Plans the order (store, quantity, price, release time), runs it through your
   budget, prints a run sheet with the countdown and a checklist, puts Claude on
   the product page early in your own signed-in browser, fills the cart and
@@ -31,7 +31,7 @@ No yes, no order. Claude clicks Place order once, only after the yes is recorded
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/snipe.py" plan --drop ID --store "Pokémon Center" --url URL --qty 2 --at 2027-01-29T09:00:00-05:00
+python3 "${CLAUDE_SKILL_DIR}/snipe.py" plan --drop eb06-collection --store "GameStop" --url URL --qty 2 --at 2027-01-29T09:00:00-05:00
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" plan --from-order ID          # a card-resale proposal
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" ready ID                      # the run sheet
 python3 "${CLAUDE_SKILL_DIR}/snipe.py" countdown ID --wait           # exits when it is time to be on the page
@@ -70,7 +70,8 @@ is missing, the tool says "run /card-budget" and plans nothing.
 
 1. **Plan.** `plan` with the drop id, store, product page URL, quantity and
    release time with its offset. Stores rarely publish an exact time: use the
-   time the user expects the listing to go live, or `--at now` for something
+   release date on en.onepiece-cardgame.com/products plus the time the user
+   expects the listing to go live, or `--at now` for something
    in stock now. Price defaults to the drop's MSRP. Only a PASS becomes `ready`.
 2. **Run sheet.** `ready ID` and go through it with the user: release time in
    their timezone, T-minus, the checklist, and the exact question Claude will
@@ -85,7 +86,7 @@ is missing, the tool says "run /card-budget" and plans nothing.
    more and never over the store's per-customer limit, and add it. Go to
    checkout. Check the cart: the item, the quantity, nothing else in it.
 6. **Stop at the final button.** Read the total on the screen. Ask, in one
-   message: "Place order: 2 x Pokémon Day 2027 Collection at Pokémon Center,
+   message: "Place order: 2 x EB-06 Collection at GameStop,
    $32.38 total. Yes?"
 7. **Record the yes.** `confirm ID --total <screen total> --yes "<reply>"`.
    If it prints "Not recorded", do not click: ask again. A total above the
@@ -100,14 +101,14 @@ stop and hand the browser to the user. They do it themselves, or the attempt end
 
 ## Example
 
-Two Pokémon Day 2027 Collections ($14.99 MSRP, release January 29, 2027 per
-ICv2; check current) at Pokémon Center, with the example config. The 9:00
-Eastern time is the user's guess: Pokémon Center did not publish one. Planned
-on 2 December 2026:
+Two EB-06 Collections ($14.99 MSRP, EB-06 releases January 29, 2027 per
+en.onepiece-cardgame.com/products) at GameStop, with the example config. The
+9:00 Eastern time is the user's guess: GameStop did not publish one. Planned
+on 16 December 2026:
 
 ```
 o-2027-01-29-1  READY
-  2 x Pokémon Day 2027 Collection at Pokémon Center, $14.99 each
+  2 x EB-06 Collection at GameStop, $14.99 each
   release   Fri 29 Jan 2027 09:00 UTC-05:00
   budget    PASS: $32.38 incl. 8% tax, $267.62 left of $300.00 in January 2027
 Ready. Next: snipe.py ready o-2027-01-29-1 for the run sheet.
@@ -117,22 +118,22 @@ The run sheet:
 
 ```
 RELEASE RUN SHEET  o-2027-01-29-1  READY
-  2 x Pokémon Day 2027 Collection at Pokémon Center, $14.99 each
-  https://www.pokemoncenter.com/
+  2 x EB-06 Collection at GameStop, $14.99 each
+  https://www.gamestop.com/...
   release    Fri 29 Jan 2027 09:00 UTC-05:00 (store time as planned)
              Fri 29 Jan 2027 09:00 EST (your time)
-  T-minus    57d 11h 30m 55s
+  T-minus    44d 11h 30m 55s
   be there   08:50 your time, 10 min early; refresh no faster than every 15 s
 
 Checklist
-  [ ] you are signed in at Pokémon Center in your own browser (the one Claude in Chrome uses)
-  [ ] your shipping address and payment are saved at Pokémon Center, by you (Claude never types them)
-  [ ] your Pokémon Center cart is empty
+  [ ] you are signed in at GameStop in your own browser (the one Claude in Chrome uses)
+  [ ] your shipping address and payment are saved at GameStop, by you (Claude never types them)
+  [ ] your GameStop cart is empty
   [x] budget PASS: $32.38 incl. 8% tax, $267.62 left of $300.00 in January 2027
   [ ] per-customer limit: not known yet; read it on the product page, you plan 2
 
 At the final Place order button Claude stops and asks:
-  Place order: 2 x Pokémon Day 2027 Collection at Pokémon Center, $32.38 total. Yes?
+  Place order: 2 x EB-06 Collection at GameStop, $32.38 total. Yes?
 The yes it needs from you, typed in the chat:
   yes, buy 2 for $32.38
 ```
@@ -141,14 +142,14 @@ At checkout the user first replies "sure, go for it":
 
 ```
 Not recorded: only a reply that starts with "yes" counts (not ok, sure, go, do it).
-Ask again: Place order: 2 x Pokémon Day 2027 Collection at Pokémon Center, $32.38 total. Yes?
+Ask again: Place order: 2 x EB-06 Collection at GameStop, $32.38 total. Yes?
 ```
 
 Then "yes, buy 2 for $32.38":
 
 ```
 Recorded your yes for o-2027-01-29-1: "yes, buy 2 for $32.38" at 2027-01-29T09:01:40-05:00.
-2 x Pokémon Day 2027 Collection at Pokémon Center, $32.38 total. Budget PASS, $267.62 left of $300.00 in January 2027.
+2 x EB-06 Collection at GameStop, $32.38 total. Budget PASS, $267.62 left of $300.00 in January 2027.
 Claude may click Place order once. Then: snipe.py bought o-2027-01-29-1 --total 32.38 --order-no N
 ```
 
@@ -170,3 +171,4 @@ Claude may click Place order once. Then: snipe.py bought o-2027-01-29-1 --total 
 - Store terms vary. Respect per-customer limits and the store's rules.
 - Nothing is bought or sold without the user's explicit yes in the chat for
   that exact order (item, quantity, store, total).
+- One Piece and the One Piece Card Game are trademarks of Eiichiro Oda / Shueisha / Toei Animation / Bandai Namco Entertainment. Not affiliated with Bandai, GameStop or any store named.

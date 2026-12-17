@@ -1,15 +1,15 @@
 ---
 name: card-ship
 description: >-
-  Shipper. Packs and ships every sale. Picks the method for each Pokémon card
-  or sealed product you sold (eBay standard envelope for a cheap raw card,
-  tracked bubble mailer, a padded box for sealed, signature confirmation when
-  eBay or TCGplayer needs it for seller protection), prints the packing
+  Shipper. Packs and ships every sale. Picks the method for each One Piece
+  card or sealed product you sold (eBay standard envelope for a cheap raw
+  card, tracked bubble mailer, a padded box for sealed, signature confirmation
+  when eBay or TCGplayer needs it for seller protection), prints the packing
   checklist and a weight estimate, logs every sale to ship and flags anything
   late. It never buys postage. Use when the user says "how do I ship this",
   "pack this card", "it sold, now what", "what do I need to ship", "did I ship
   everything", or after /card-resale records a sale.
-argument-hint: "[pack --value N | log ITEM | shipped ITEM | due]"
+argument-hint: "[pack --value N | log ITEM | shipped ITEM | due | list]"
 ---
 
 # card-ship
@@ -23,11 +23,11 @@ this skill never buys postage and never touches money.
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/ship.py" pack --value 1077.81                     # a raw card on eBay
-python3 "${CLAUDE_SKILL_DIR}/ship.py" pack --value 77.52 --kind sealed --product etb
+python3 "${CLAUDE_SKILL_DIR}/ship.py" pack --value 1532.80                     # a raw card on eBay
+python3 "${CLAUDE_SKILL_DIR}/ship.py" pack --value 84.99 --kind sealed --product booster-box
 python3 "${CLAUDE_SKILL_DIR}/ship.py" pack --value 300 --graded --marketplace tcgplayer
-python3 "${CLAUDE_SKILL_DIR}/ship.py" log sv08.5-161 --value 1077.81 --order-ref N
-python3 "${CLAUDE_SKILL_DIR}/ship.py" shipped sv08.5-161 --tracking NUMBER [--postage 6.45]
+python3 "${CLAUDE_SKILL_DIR}/ship.py" log OP01-120 --value 1532.80 --order-ref N
+python3 "${CLAUDE_SKILL_DIR}/ship.py" shipped OP01-120 --tracking NUMBER [--postage 6.45]
 python3 "${CLAUDE_SKILL_DIR}/ship.py" due
 python3 "${CLAUDE_SKILL_DIR}/ship.py" list
 ```
@@ -66,8 +66,8 @@ Checked 2026-12-02 on the official help pages. They change: check current.
   bag, cardboard both sides, bubble mailer. Graded: slab bag, cardboard, mailer.
   Sealed: factory seal left on, bubble wrap, a box with padding (a booster box
   goes box-in-a-box).
-- **Weights** are rough estimates to pick the label weight (an ETB ships at
-  about 1.5 lb per retailer listings). Weigh the packed parcel.
+- **Weights** are rough estimates to pick the label weight (a booster box
+  ships at about 30 oz packed by this table). Weigh the packed parcel.
 - **Due**: a sale must ship within `ship.handling_days` business days
   (Mon-Fri; public holidays are not skipped). Match it to the handling time
   on your listing.
@@ -89,12 +89,13 @@ Checked 2026-12-02 on the official help pages. They change: check current.
 
 ## Example
 
-A real run: the example Umbreon ex sold on eBay for $1,077.81 on 2026-12-09
-(card-resale). The order number, tracking number and the $6.45 label are made up.
+A real run: the example manga Shanks sold on eBay for $1,532.80 on 2026-12-09
+(card-resale; the OPTCG API market price for OP01-120 manga on 2026-12-02 was
+$1,532.80). The order number, tracking number and the $6.45 label are made up.
 
 ```
-$ ship.py pack --value 1077.81
-Pack: card, order total $1,077.81, selling on eBay
+$ ship.py pack --value 1532.80
+Pack: card, order total $1,532.80, selling on eBay
 Method: bubble mailer, tracked package service (for example USPS Ground Advantage), signature confirmation
   signature confirmation: eBay protects orders of $750 or more (total incl. shipping and tax) only with signature confirmation
   eBay standard envelope: no (over the $20 item price limit)
@@ -111,16 +112,16 @@ Weight estimate: about 1.5 oz packed (label weight 2 oz). Weigh it before you bu
 Insurance: optional, your call.
 You buy the label on the marketplace or a label service; this tool never buys postage.
 
-$ ship.py log sv08.5-161 --value 1077.81 --order-ref 27-14052-88731
-Logged: sv08.5-161 Umbreon ex, order 27-14052-88731, $1,077.81, sold 2026-12-09. Ship by 2026-12-11 (2 business days).
+$ ship.py log OP01-120 --value 1532.80 --order-ref 27-14052-88731
+Logged: OP01-120 Shanks, order 27-14052-88731, $1,532.80, sold 2026-12-09. Ship by 2026-12-11 (2 business days).
 
 $ ship.py due --today 2026-12-10
 To ship, as of 2026-12-10 (handling time 2 business days):
-  [due] sv08.5-161 Umbreon ex, order 27-14052-88731, sold 2026-12-09, ship by 2026-12-11
+  [due] OP01-120 Shanks, order 27-14052-88731, sold 2026-12-09, ship by 2026-12-11
       bubble mailer, tracked package service (for example USPS Ground Advantage), signature confirmation
 
-$ ship.py shipped sv08.5-161 --tracking EXAMPLE-TRACKING-1 --postage 6.45
-Shipped: sv08.5-161, order 27-14052-88731, tracking EXAMPLE-TRACKING-1, on 2026-12-10.
+$ ship.py shipped OP01-120 --tracking EXAMPLE-TRACKING-1 --postage 6.45
+Shipped: OP01-120, order 27-14052-88731, tracking EXAMPLE-TRACKING-1, on 2026-12-10.
 This one needs signature confirmation: check the label has it.
 Logged postage $6.45 to cards/ledger.csv.
 ```
@@ -128,8 +129,9 @@ Logged postage $6.45 to cards/ledger.csv.
 Left unshipped, `due --today 2026-12-14` would have shown
 `[OVERDUE, 1 business day late]` for it.
 
-A $1.60 Pikachu ex (sv08.5-028, TCGplayer market on 2026-12-02) instead fits
-the eBay standard envelope: 1 oz, label $0.82 on eBay's page that day.
+A $0.37 Doflamingo (OP01-060, regular printing, OPTCG API market on
+2026-12-02) instead fits the eBay standard envelope: 1 oz, label $0.82 on
+eBay's page that day.
 
 ## What it never does
 
@@ -142,5 +144,7 @@ the eBay standard envelope: 1 oz, label $0.82 on eBay's page that day.
 
 The rules are the marketplaces' own, read on 2026-12-02; they change, so check
 current. Seller protection is decided by the marketplace, not by this tool.
-Insurance is the user's call. Not financial advice. Not affiliated with eBay,
-TCGplayer, USPS or The Pokémon Company.
+Insurance is the user's call. Not financial advice. One Piece and the One
+Piece Card Game are trademarks of Eiichiro Oda / Shueisha / Toei Animation /
+Bandai Namco Entertainment. Not affiliated with eBay, TCGplayer, USPS or any
+store named.

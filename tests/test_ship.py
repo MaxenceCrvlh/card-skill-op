@@ -154,14 +154,14 @@ class Cli(unittest.TestCase):
         self.assertIn("check current", out)
 
     def test_log_due_shipped_with_postage(self):
-        code, out, _ = run(["--dir", self.d, "--today", "2026-12-02", "log", "sv08.5-161", "--value", "1077.81",
+        code, out, _ = run(["--dir", self.d, "--today", "2026-12-02", "log", "OP01-121", "--value", "1250",
                             "--order-ref", "27-14052-88731"])
         self.assertEqual(code, 0)
-        self.assertIn("Umbreon ex", out)
+        self.assertIn("Yamato (Parallel)", out)
         self.assertIn("Ship by 2026-12-04", out)
         code, out, _ = run(["--dir", self.d, "--today", "2026-12-07", "due"])
         self.assertIn("[OVERDUE, 1 business day late]", out)
-        code, out, _ = run(["--dir", self.d, "--today", "2026-12-07", "shipped", "sv08.5-161",
+        code, out, _ = run(["--dir", self.d, "--today", "2026-12-07", "shipped", "OP01-121",
                             "--tracking", "EXAMPLE-TRACKING-3", "--postage", "6.45"])
         self.assertEqual(code, 0)
         self.assertIn("needs signature confirmation", out)
@@ -171,11 +171,11 @@ class Cli(unittest.TestCase):
         self.assertIn("Nothing to ship", out)
 
     def test_log_reads_kind_from_the_collection(self):
-        code, out, _ = run(["--dir", self.d, "--json", "--today", "2026-12-02", "log", "sealed/delta-reign-etb",
+        code, out, _ = run(["--dir", self.d, "--json", "--today", "2026-12-02", "log", "sealed/op18-booster-box",
                             "--value", "79.99", "--order-ref", "27-14090-10442"])
         row = json.loads(out)
         self.assertIn("box with padding", row["method"])
-        self.assertEqual(row["name"], "Delta Reign Elite Trainer Box")
+        self.assertEqual(row["name"], "OP-18 Booster Box")
 
 
 if __name__ == "__main__":

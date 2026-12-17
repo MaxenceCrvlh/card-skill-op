@@ -280,7 +280,7 @@ def make_dir(tmp):
     for f in ("collection.csv", "prices.csv", "ledger.csv", "drops.json"):
         shutil.copy(os.path.join(FX, f), os.path.join(d, f))
     shutil.copy(CFG_PATH, os.path.join(d, "config.json"))
-    shutil.copy(os.path.join(FIX, "card-collect", "tcgdex-card-sv08.5-161.json"),
+    shutil.copy(os.path.join(FIX, "card-collect", "sets_card_OP01-121.json"),
                 os.path.join(d, "cache", "collect-card-sv08.5-161.json"))
     return d
 
@@ -331,7 +331,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(doc["status"], "draft")
         self.assertEqual(doc["price"], 1077.81)
         self.assertLessEqual(len(doc["title"]), 80)
-        self.assertTrue(doc["title"].startswith("Umbreon ex 161/131 Prismatic Evolutions"))
+        self.assertTrue(doc["title"].startswith("Umbreon ex 121 Romance Dawn"))
         self.assertTrue(doc["condition"].startswith("Ungraded"))
         self.assertTrue(doc["shipping"]["signature"])
         self.assertEqual((doc["fees_estimate"], doc["net_estimate"]), (143.21, 934.6))
@@ -381,7 +381,7 @@ class Titles(unittest.TestCase):
     def test_sealed_title(self):
         h = resale.holding(collection(), "sealed/delta-reign-etb")
         doc = resale.draft_listing(h, None, 79.99, "ebay", D(2026, 12, 7))
-        self.assertEqual(doc["title"], "Pokemon TCG Delta Reign Elite Trainer Box Factory Sealed New")
+        self.assertEqual(doc["title"], "One Piece TCG Delta Reign Elite Trainer Box Factory Sealed New")
         self.assertEqual(doc["condition"], "New (factory sealed)")
 
 

@@ -4,30 +4,30 @@
 Keeps your binder in cards/collection.csv and values it from the latest
 prices in cards/prices.csv (card-price writes them).
 
-    python3 binder.py add sv08.5-161 --qty 1 --cost 760 --bought-on 2026-04-18 --store eBay
-    python3 binder.py add sealed/delta-reign-etb --qty 2 --cost 64.79 --name "Delta Reign Elite Trainer Box"
+    python3 binder.py add OP01-121 --qty 1 --cost 100 --bought-on 2026-04-18 --store eBay
+    python3 binder.py add sealed/op18-booster-box --qty 2 --cost 110 --name "OP-18 Booster Box"
     python3 binder.py list [--status held]
     python3 binder.py value
     python3 binder.py top 10 [--by value|gain]
-    python3 binder.py set sv08.5 [--missing]
+    python3 binder.py set OP-01 [--missing]
     python3 binder.py export --csv binder.csv
     add --dir DIR (data folder, default cards), --json, --today YYYY-MM-DD
 
 The rules:
-  ids       a TCGdex card id for singles (sv08.5-161), sealed/<slug> for
-            sealed product (sealed/delta-reign-etb)
-  lookup    add looks up a card's name, set, rarity and variant on TCGdex
-            (api.tcgdex.net/v2/en/cards/{id}, free, no key) and caches it in
-            cards/cache/ for 7 days; --offline or --name + --set skips it
+  ids       an OPTCG card id for singles (OP01-121), sealed/<slug> for
+            sealed product (sealed/op18-booster-box)
+  lookup    add looks up a card's name, set, rarity and printing variant on the
+            OPTCG API (optcgapi.com/api/sets/card/{id}, free, no key) and
+            caches it in cards/cache/ for 7 days; --offline or --name + --set skips it
   value     the latest USD price per item in cards/prices.csv; when one day
-            has several sources: tcgplayer-market, then ebay-sold, then user.
+            has several sources: optcg-market, then ebay-sold, then user.
             A graded card uses prices whose variant is its grade ("PSA 10")
             and says so when it only has ungraded prices. Items with no price
             are listed as unpriced, never guessed.
   gain      (price - cost each) x qty; sold rows count as realized (sold_price
             is the price each), before fees and postage
-  set       what you own (not sold) of a TCGdex set's card list, cached 7 days
-  network   one door (http_get), a card-skill User-Agent, 20 s timeout, stops
+  set       what you own (not sold) of a set's card list, cached 7 days
+  network   one door (http_get), a card-skill-op User-Agent, 20 s timeout, stops
             on HTTP 403/429 and never retries around a block
 
 Market prices are what copies trade for, not what you would get: marketplace
@@ -46,14 +46,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-TCGDEX = "https://api.tcgdex.net/v2/en"
-UA = "card-skill/1.0 (+https://github.com/Jakeschincariol/card-skill)"
+API = "https://optcgapi.com/api"
+UA = "card-skill-op/1.0 (+https://github.com/MaxenceCrvlh/card-skill-op)"
 CACHE_DAYS = 7
 STALE_DAYS = 14
 FIELDS = ["item_id", "name", "kind", "set", "variant", "qty", "cost_each", "bought_on", "store", "grade", "status",
           "sold_on", "sold_price", "note"]
 STATUSES = ("incoming", "held", "listed", "sold")
-SOURCE_PREF = ["tcgplayer-market", "ebay-sold", "user"]
+SOURCE_PREF = ["optcg-market", "ebay-sold", "user"]
 GRADED_RX = re.compile(r"^(PSA|BGS|CGC|SGC|TAG|ACE|BECKETT)\b", re.I)
 CARD_ID_RX = re.compile(r"^[A-Za-z0-9.]+-[A-Za-z0-9.]+$")
 SEALED_RX = re.compile(r"^sealed/[a-z0-9][a-z0-9-]*$")
@@ -78,7 +78,7 @@ def http_get(url, headers=None):
             raise CollectError("%s answered HTTP %d: stopping here, try again later (no retries)"
                                % (url.split("/")[2], e.code))
         if e.code == 404:
-            raise CollectError("not found on TCGdex: %s" % url)
+            raise CollectError("not found on the OPTCG API: %s" % url)
         raise CollectError("HTTP %d for %s" % (e.code, url))
     except urllib.error.URLError as e:
         raise CollectError("could not reach %s: %s" % (url.split("/")[2], e.reason))
@@ -108,13 +108,41 @@ def cached_json(data_dir, kind, key, url, max_age_days=CACHE_DAYS, offline=False
 
 
 def card_info(data_dir, card_id, offline=False):
-    return cached_json(data_dir, "card", card_id, "%s/cards/%s" % (TCGDEX, urllib.parse.quote(card_id)),
-                       offline=offline)
+    """The card's printing rows: [{card_set_id, card_name, rarity, market_price, ...}]."""
+    return cached_json(data_dir, "card", card_id,
+                       "%s/sets/card/%s/" % (API, urllib.parse.quote(card_id)), offline=offline)
+
+
+def canon_set_id(set_id):
+    """OP01 / op-01 -> OP-01, OP15EB04 -> OP15-EB04, EB05 -> EB-05 (the API's own ids)."""
+    s = str(set_id).upper().replace(" ", "")
+    m = re.match(r"^(OP)(\d+)-(EB\d+)$", s)
+    if m:
+        return "%s%s-%s" % (m.group(1), m.group(2), m.group(3))
+    m = re.match(r"^(OP|EB|ST|PRB)(\d+)$", s)
+    if m:
+        return "%s-%s" % (m.group(1), m.group(2))
+    m = re.match(r"^(OP\d+)-(EB\d+)$", s)
+    if m:
+        return s
+    return s
 
 
 def set_info(data_dir, set_id, offline=False):
-    return cached_json(data_dir, "set", set_id, "%s/sets/%s" % (TCGDEX, urllib.parse.quote(set_id)),
-                       offline=offline)
+    """A set's card list normalized to the classic shape: cards carry id/localId/name."""
+    set_id = canon_set_id(set_id)
+    rows = cached_json(data_dir, "set", set_id,
+                       "%s/sets/%s/" % (API, urllib.parse.quote(set_id)), offline=offline)
+    if not isinstance(rows, list):
+        raise CollectError("unexpected answer for set %s" % set_id)
+    cards = []
+    for r in rows:
+        m = re.match(r"^[A-Za-z]+-?\d+-(\d+)$", str(r.get("card_set_id") or ""))
+        cards.append({"id": r.get("card_set_id"), "localId": m.group(1) if m else "",
+                      "name": r.get("card_name"), "rarity": r.get("rarity"),
+                      "variant": variant_of(r)})
+    return {"id": set_id, "name": (rows[0].get("set_name") if rows else "") or set_id,
+            "release": "", "cards": cards}
 
 
 # ---------- small helpers ----------
@@ -177,23 +205,30 @@ def write_csv(path, rows, fields):
 
 # ---------- add ----------
 
-def card_fields(info):
-    """name, set name, rarity and (when there is only one) variant from a TCGdex card.
+def variant_of(row):
+    """The printing a returned row is: manga, parallel or regular. Pure."""
+    name = (row.get("card_name") or "").lower()
+    if "manga" in name:
+        return "manga"
+    if "parallel" in name:
+        return "parallel"
+    return "regular"
 
-    The variant is named the way TCGplayer prices it (holofoil, normal, reverse-holofoil), the
-    same names card-price writes to prices.csv; TCGdex's own variant type when there is no price."""
+
+def card_fields(rows):
+    """name, set name, rarity and (when there is only one) printing from the API's
+    rows for a card. The printing is named the way card-price writes it to
+    prices.csv (manga / parallel / regular)."""
+    if not isinstance(rows, list) or not rows:
+        raise CollectError("the API returned no rows for this card")
+    first = rows[0]
     variants = []
-    for v in info.get("variants_detailed") or []:
-        tp = ((v.get("pricing") or {}).get("tcgplayer") or {})
-        for k, val in tp.items():
-            if isinstance(val, dict) and k not in variants:
-                variants.append(k)
-    if not variants:
-        variants = [v.get("type") for v in info.get("variants_detailed") or [] if v.get("type")]
-    if not variants:
-        variants = [k for k, v in (info.get("variants") or {}).items() if v is True]
-    return {"name": info.get("name", ""), "set": (info.get("set") or {}).get("name", ""),
-            "rarity": info.get("rarity", ""), "variant": variants[0] if len(variants) == 1 else "",
+    for r in rows:
+        v = variant_of(r)
+        if v not in variants:
+            variants.append(v)
+    return {"name": first.get("card_name", ""), "set": first.get("set_name", ""),
+            "rarity": first.get("rarity", ""), "variant": variants[0] if len(variants) == 1 else "",
             "variants": variants}
 
 
@@ -203,12 +238,12 @@ def new_row(item_id, qty, cost, today, name="", kind="", set_name="", variant=""
     item_id = item_id.strip()
     if item_id.startswith("sealed/"):
         if not SEALED_RX.match(item_id):
-            raise CollectError("sealed ids look like sealed/delta-reign-etb (lowercase, digits, hyphens)")
+            raise CollectError("sealed ids look like sealed/op18-booster-box (lowercase, digits, hyphens)")
         kind = kind or "sealed"
     elif CARD_ID_RX.match(item_id):
         kind = kind or "card"
     else:
-        raise CollectError("%r is not a TCGdex card id (sv08.5-161) or sealed/<slug>" % item_id)
+        raise CollectError("%r is not a card id (OP01-121) or sealed/<slug>" % item_id)
     if kind not in ("card", "sealed"):
         raise CollectError("kind must be card or sealed")
     if float(qty) <= 0:
@@ -218,7 +253,7 @@ def new_row(item_id, qty, cost, today, name="", kind="", set_name="", variant=""
     if status not in STATUSES[:3]:
         raise CollectError("status must be incoming, held or listed (sales go through card-resale: resale.py sold)")
     if not name:
-        raise CollectError("no name for %s: pass --name (or let it look the card up on TCGdex)" % item_id)
+        raise CollectError("no name for %s: pass --name (or let it look the card up on the API)" % item_id)
     bought = parse_date(bought_on, "--bought-on").isoformat() if bought_on else today.isoformat()
     return {"item_id": item_id, "name": name, "kind": kind, "set": set_name, "variant": variant,
             "qty": qty_text(qty), "cost_each": "%.2f" % float(cost), "bought_on": bought, "store": store,
@@ -350,31 +385,26 @@ def value_report(v, today):
 # ---------- set completion ----------
 
 def set_progress(info, collection):
-    """Pure: owned vs the set's card list (TCGdex /sets/{id})."""
+    """Pure: owned vs the set's card list (OPTCG API /sets/{id})."""
     sid = info.get("id", "")
     cards = info.get("cards") or []
     owned_ids = set(r.get("item_id") for r in collection if (r.get("status") or "held") != "sold")
-    official = int(((info.get("cardCount") or {}).get("official")) or 0)
-    total = int(((info.get("cardCount") or {}).get("total")) or len(cards))
+    distinct = len(set(c.get("id") for c in cards if c.get("id")))
+    total = len(cards)
     owned, missing = [], []
     for c in cards:
         (owned if c.get("id") in owned_ids else missing).append(c)
-
-    def main_set(c):
-        lid = str(c.get("localId", ""))
-        return lid.isdigit() and official and int(lid) <= official
-    return {"id": sid, "name": info.get("name", ""), "release": info.get("releaseDate", ""), "total": total,
-            "listed": len(cards), "official": official, "owned": owned, "missing": missing,
-            "owned_main": sum(1 for c in owned if main_set(c)),
-            "pct": round(100.0 * len(owned) / total, 1) if total else 0.0,
-            "extra": sorted(i for i in owned_ids if i and i.startswith(sid + "-")
-                            and i not in set(c.get("id") for c in cards))}
+    return {"id": sid, "name": info.get("name", ""), "release": info.get("release", ""),
+            "total": total, "listed": len(cards), "official": distinct, "owned": owned,
+            "missing": missing, "owned_main": sum(1 for c in owned if c.get("variant") == "regular"),
+            "pct": round(100.0 * len(set(c.get("id") for c in owned)) / distinct, 1) if distinct else 0.0,
+            "extra": sorted(i for i in owned_ids if i and i not in set(c.get("id") for c in cards))}
 
 
 def set_report(p, show_all=False):
-    lines = ["%s (%s), released %s: you own %d of %d cards (%.1f%%), %d of the %d-card main set."
-             % (p["name"], p["id"], p["release"], len(p["owned"]), p["total"], p["pct"], p["owned_main"],
-                p["official"])]
+    lines = ["%s (%s): you own %d of %d distinct cards (%.1f%%), %d regular printings."
+             % (p["name"], p["id"], len(set(c.get("id") for c in p["owned"])), p["official"], p["pct"],
+                p["owned_main"])]
     if p["owned"]:
         lines.append("Owned: " + ", ".join("%s %s" % (c.get("localId"), c.get("name")) for c in p["owned"]))
     miss = p["missing"] if show_all else p["missing"][:20]
@@ -383,7 +413,7 @@ def set_report(p, show_all=False):
                                                 "" if show_all or len(p["missing"]) <= 20 else ", first 20 (--missing for all)"))
         lines.append("  " + ", ".join("%s %s" % (c.get("localId"), c.get("name")) for c in miss))
     if p["extra"]:
-        lines.append("In your binder but not in TCGdex's list: " + ", ".join(p["extra"]))
+        lines.append("In your binder but not in the API's list: " + ", ".join(p["extra"]))
     return "\n".join(lines)
 
 
@@ -402,20 +432,20 @@ def main(argv=None):
     p.add_argument("--name", default="")
     p.add_argument("--kind", choices=["card", "sealed"])
     p.add_argument("--set", dest="set_name", default="")
-    p.add_argument("--variant", default="", help="holo, normal, reverse ... (TCGdex variant)")
+    p.add_argument("--variant", default="", help="manga, parallel or regular")
     p.add_argument("--grade", default="", help='e.g. "PSA 10"; empty for raw')
     p.add_argument("--bought-on", default="")
     p.add_argument("--store", default="")
     p.add_argument("--status", default="held", choices=["incoming", "held", "listed"])
     p.add_argument("--note", default="")
-    p.add_argument("--offline", action="store_true", help="no TCGdex lookup")
+    p.add_argument("--offline", action="store_true", help="no API lookup")
     p = sub.add_parser("list", help="every row in the binder")
     p.add_argument("--status", choices=STATUSES)
     sub.add_parser("value", help="value, gain and loss per item and in total")
     p = sub.add_parser("top", help="the most valuable items")
     p.add_argument("n", nargs="?", type=int, default=10)
     p.add_argument("--by", choices=["value", "gain"], default="value")
-    p = sub.add_parser("set", help="set completion against TCGdex's card list")
+    p = sub.add_parser("set", help="set completion against the API's card list")
     p.add_argument("set_id")
     p.add_argument("--missing", action="store_true", help="list every missing card")
     p.add_argument("--offline", action="store_true")
@@ -436,7 +466,7 @@ def main(argv=None):
                 name, set_name = name or f["name"], set_name or f["set"]
                 variant, rarity = variant or f["variant"], f["rarity"]
                 if not variant and len(f["variants"]) > 1:
-                    print("Note: TCGdex lists %s variants (%s): pass --variant to say which you have."
+                    print("Note: the API lists %s printings (%s): pass --variant to say which you have."
                           % (len(f["variants"]), ", ".join(f["variants"])), file=sys.stderr)
             row = new_row(a.item_id, a.qty, a.cost, today, name, a.kind or "", set_name, variant, a.grade,
                           a.bought_on, a.store, a.status, a.note)

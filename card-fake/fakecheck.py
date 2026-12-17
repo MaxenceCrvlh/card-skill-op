@@ -5,18 +5,17 @@ Two jobs:
 
   listing   scores a listing 0-100 for fake / scam risk and lists every red
             flag with its weight and the reason
-  number    checks a collector number against the real set on TCGdex: is
-            that number possible, is it a secret rare, and is the card at
-            that number the one the listing names
+  number    checks a card number or code against the real set on the OPTCG
+            API: is that number possible in the set, and is the card at that
+            number the one the listing names
 
     python3 fakecheck.py listing cards/listing.json
-    python3 fakecheck.py listing --title "Umbreon ex 161/131 Prismatic Evolutions" --price 189.99 \\
-        --market 1077.81 --seller-feedback 2 --seller-age-days 9 --text "Zelle only" --set sv08.5
-    python3 fakecheck.py listing --title "Prismatic Evolutions ETB" --price 54 --sealed \\
+    python3 fakecheck.py listing --title "Yamato OP01-121 SEC Romance Dawn" --price 89.99 \\
+        --market 100.13 --seller-feedback 2 --seller-age-days 9 --text "Zelle only" --set OP-01
+    python3 fakecheck.py listing --title "OP-18 Booster Box" --price 90 --sealed \\
         --ships-from "Hong Kong" --offline
-    python3 fakecheck.py number "161/131" --set sv08.5 --name "Umbreon ex"
-    python3 fakecheck.py number "TG05/TG30" --set swsh9tg
-    python3 fakecheck.py number 161 --set "Prismatic Evolutions" --json
+    python3 fakecheck.py number "OP01-121" --set OP-01 --name "Yamato"
+    python3 fakecheck.py number 121 --set "Romance Dawn" --json
 
 Listing JSON (every key optional except title): title, price, market,
 seller_feedback, seller_age_days or seller_since (YYYY-MM-DD, with --today),
@@ -30,7 +29,7 @@ Red flags and weights (each counted once; the score is the sum, capped at 100):
   price       price / market under 0.30: +45, under 0.50: +35,
               under 0.70: +20, under 0.85: +8. No market: a note, no flag.
               Market comes from --market, the listing, cards/prices.csv
-              (card-price), or the card's TCGplayer market on TCGdex.
+              (card-price), or the card's market price on the OPTCG API.
   fake words  proxy, replica / reproduction, orica, fan art / fan made,
               "not original" / unofficial / non-authentic, fake / counterfeit
               (+40); novelty, "art card" (+30); custom, metal / gold card
@@ -51,9 +50,9 @@ Red flags and weights (each counted once; the score is the sum, capped at 100):
   overseas    English sealed product shipping from outside your country
               (fake.home_country in cards/config.json, default US): +10, soft.
   graded      a graded card with no cert number in the listing: +8, soft.
-  number      impossible number (above the set's total, or 0): +40; the card
-              at that number has another name: +35; no such number in the
-              set: +20; the printed total does not match the set: +15.
+  number      impossible number (above the set's card count, or 0): +40; the
+              card at that number has another name: +35; no such number in
+              the set: +20.
 
 Exit codes: 0 done (whatever the score), 1 an error, or for `number` a flag
 was raised (impossible number, wrong name, wrong printed total).
@@ -62,12 +61,11 @@ Score bands: 0-19 low, 20-49 medium, 50-100 high. A high score is a reason to
 walk away. A low score is not a guarantee. Buy through a platform with buyer
 protection, and never pay a stranger with Friends & Family.
 
-TCGdex (free, no key): https://api.tcgdex.net/v2/en/sets/{id} gives
-cardCount.official (the printed total, the number after the slash) and
-cardCount.total (with secret rares). Numbers above official and up to total
-are secret rares; above total cannot exist. Trainer Gallery and Galarian
-Gallery cards (TG05/TG30, GG01/GG70) are their own sets on TCGdex (swsh9tg,
-swsh12.5gg). Set data is cached in cards/cache/ for 7 days, cards for 24 h.
+OPTCG API (free, no key): https://optcgapi.com/api/sets/{set-id}/ lists every
+card in a set with its code (OP01-121) and name, so a number above the set's
+card count cannot exist, and the name printed at a number can be checked
+against the listing. Cards can also be given as full codes ("OP01-121").
+Set data is cached in cards/cache/ for 7 days, cards for 24 h.
 Every request goes through http_get; a 403 or 429 stops the run.
 """
 
@@ -84,8 +82,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-API = "https://api.tcgdex.net/v2/en"
-UA = "card-skill/1.0 (+https://github.com/Jakeschincariol/card-skill)"
+API = "https://optcgapi.com/api"
+UA = "card-skill-op/1.0 (+https://github.com/MaxenceCrvlh/card-skill-op)"
 TIMEOUT = 20
 SET_TTL = 7 * 24 * 3600
 CARD_TTL = 24 * 3600
@@ -130,7 +128,7 @@ def http_get(url, headers=None):
 
 def cache_name(url):
     path = url.split("/v2/en/", 1)[-1]
-    return "tcgdex-" + re.sub(r"[^A-Za-z0-9._-]+", "_", urllib.parse.unquote(path)) + ".json"
+    return "optcg-" + re.sub(r"[^A-Za-z0-9._-]+", "_", urllib.parse.unquote(path)) + ".json"
 
 
 def get_json(url, cache_dir, ttl, now=None):
@@ -153,7 +151,7 @@ def get_json(url, cache_dir, ttl, now=None):
     try:
         doc = json.loads(body.decode("utf-8"))
     except ValueError:
-        raise FakeError("TCGdex sent something that is not JSON for %s" % url)
+        raise FakeError("OPTCG API sent something that is not JSON for %s" % url)
     if path:
         os.makedirs(cache_dir, exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -167,14 +165,23 @@ NUM = re.compile(r"^#?\s*([A-Za-z]{0,5})\s*0*(\d{1,4})\s*(?:/\s*([A-Za-z]{0,5})\
 NUM_IN_TEXT = re.compile(r"(?<![\w/])#?([A-Za-z]{0,4}\d{1,4})\s?/\s?([A-Za-z]{0,4}\d{1,4})(?![\w/])")
 
 
+CODE = re.compile(r"^([A-Za-z]{2,4}-?\d+)-0*(\d{1,4})$")
+
+
 def parse_number(text):
-    """'161/131' -> {"prefix": "", "n": 161, "dprefix": "", "d": 131, "raw": "161/131"}."""
-    m = NUM.match(str(text or "").strip())
+    """'161/131' -> {"prefix": "", "n": 161, "dprefix": "", "d": 131, "raw": "161/131"};
+    a full card code 'OP01-121' -> {"prefix": "OP01", "n": 121, ...}."""
+    raw = str(text or "").strip()
+    m = CODE.match(raw)
+    if m:
+        return {"prefix": m.group(1).upper().replace("-", ""), "n": int(m.group(2)),
+                "dprefix": "", "d": None, "raw": raw}
+    m = NUM.match(raw)
     if not m:
-        raise FakeError("not a collector number: %r (examples: 161/131, 161, TG05/TG30)" % text)
+        raise FakeError("not a card number: %r (examples: 121, 121/154, OP01-121)" % text)
     prefix, n, dprefix, d = m.groups()
     return {"prefix": prefix.upper(), "n": int(n), "dprefix": (dprefix or "").upper(),
-            "d": int(d) if d else None, "raw": str(text).strip()}
+            "d": int(d) if d else None, "raw": raw}
 
 
 def find_number(text):
@@ -199,15 +206,20 @@ def norm_name(s):
     return " ".join(s.split())
 
 
+def base_name(card_name):
+    """'Yamato (Parallel) (121)' -> 'Yamato': drop every parenthesized group."""
+    return re.sub(r"\([^)]*\)", " ", str(card_name or "")).strip()
+
+
 def names_match(listing_name, card_name):
-    a, b = norm_name(listing_name), norm_name(card_name)
+    a, b = norm_name(listing_name), norm_name(base_name(card_name))
     if not a or not b:
         return None
-    return a == b or (" " + b + " ") in (" " + a + " ")
+    return a == b or (" " + b + " ") in (" " + a + " ") or (" " + a + " ") in (" " + b + " ")
 
 
 def judge_number(parsed, set_doc, name=None, card=None):
-    """Pure function: one collector number against a TCGdex set document."""
+    """Pure function: one card number against an OPTCG set document."""
     count = set_doc.get("cardCount") or {}
     official = count.get("official")
     total = count.get("total") or official
@@ -224,36 +236,26 @@ def judge_number(parsed, set_doc, name=None, card=None):
     cards = {}
     for c in set_doc.get("cards") or []:
         cards[local_key(c.get("localId"))] = c
-    prefixes = {k[0] for k in cards}
-    abbrev = ((set_doc.get("abbreviation") or {}).get("official") or "").upper()
-    if prefix and prefix not in prefixes and "" in prefixes and prefix in (str(set_doc.get("id")).upper(), abbrev):
-        prefix = ""   # "SVP085" in the SVP promo set is card 085
-    hit = cards.get((prefix, n))
+    # a full code's prefix is the set code (OP01 for set OP-01): check it against the set
+    if prefix:
+        setcode = re.sub(r"[^A-Z0-9]", "", str(set_doc.get("id") or "").upper())
+        if prefix != setcode:
+            res["status"] = "not-in-set"
+            flag("number", 20, "code %s does not belong to %s (%s)" % (parsed["raw"], sname,
+                                                                        set_doc.get("id")))
+            return res
+        prefix = ""
+    hit = cards.get(("", n))
 
     if n < 1:
         res["status"] = "impossible"
         flag("number", 40, "number %s: card numbers start at 1" % parsed["raw"])
-    elif prefix and prefix not in prefixes:
-        res["status"] = "not-in-set"
-        flag("number", 20, "%s has no %s-numbered cards. Trainer Gallery and Galarian Gallery "
-                           "cards are their own sets on TCGdex (for example swsh9tg, swsh12.5gg)"
-             % (sname, prefix))
-    elif not prefix and total and n > total:
+    elif official and n > official:
         res["status"] = "impossible"
-        flag("number", 40, "%s has %s cards in total (%s official plus secret rares): number %d "
-                           "cannot exist" % (sname, total, official, n))
-    elif not prefix and official and n > official:
-        res["secret"] = True
-        res["notes"].append("%d is above the printed total %s: a secret rare (%s has %d to %s)"
-                            % (n, official, sname, official + 1, total))
-    if res["status"] == "valid" and prefix and hit is None and cards:
+        flag("number", 40, "%s has %s distinct cards: number %d cannot exist" % (sname, official, n))
+    if res["status"] == "valid" and hit is None and cards:
         res["status"] = "not-in-set"
-        flag("number", 20, "no card %s in %s on TCGdex" % (parsed["raw"], sname))
-
-    if parsed["d"] is not None and not parsed["dprefix"] and not prefix and official \
-            and parsed["d"] != official:
-        flag("printed total", 15, "the listing says /%d but %s's printed total is /%s"
-             % (parsed["d"], sname, official))
+        flag("number", 20, "no card number %d in %s on the OPTCG API" % (n, sname))
 
     if res["status"] == "valid":
         if hit is not None:
@@ -262,7 +264,7 @@ def judge_number(parsed, set_doc, name=None, card=None):
             if card and card.get("id") == hit.get("id"):
                 res["card"]["rarity"] = card.get("rarity")
         elif cards:
-            res["notes"].append("TCGdex's card list for %s has no entry for %s" % (sname, parsed["raw"]))
+            res["notes"].append("The API's card list for %s has no entry for %s" % (sname, parsed["raw"]))
         if name:
             if res["card"]:
                 ok = names_match(name, res["card"]["name"])
@@ -275,55 +277,70 @@ def judge_number(parsed, set_doc, name=None, card=None):
     return res
 
 
+def _norm_code(x):
+    return re.sub(r"[^A-Z0-9]", "", str(x or "").upper())
+
+
+def set_doc_from_rows(set_id, set_name, rows):
+    """OPTCG /sets/{id}/ rows -> the classic set doc: cards with id/localId/name/image."""
+    cards = []
+    for r in rows:
+        m = re.match(r"^[A-Za-z]+-?\d+-0*(\d+)$", str(r.get("card_set_id") or ""))
+        cards.append({"id": r.get("card_set_id"), "localId": m.group(1) if m else "",
+                      "name": r.get("card_name"), "image": r.get("card_image")})
+    distinct = len(set(c["id"] for c in cards if c["id"]))
+    return {"id": set_id, "name": set_name or set_id, "releaseDate": "",
+            "cardCount": {"official": distinct, "total": len(cards)}, "cards": cards}
+
+
 def resolve_set(query, data_dir, now=None):
-    """A TCGdex set document from an id ('sv08.5') or a name ('Prismatic Evolutions')."""
+    """A set document from an id ('OP-01' / 'OP01') or a name ('Romance Dawn')."""
     cache = os.path.join(data_dir or "cards", "cache")
     q = str(query or "").strip()
     if not q:
-        raise FakeError("give the set: --set sv08.5 (TCGdex id) or --set \"Prismatic Evolutions\"")
+        raise FakeError("give the set: --set OP-01 (API id) or --set \"Romance Dawn\"")
     warns = []
-    if re.match(r"^[A-Za-z0-9.\-]+$", q):
-        try:
-            doc, w = get_json("%s/sets/%s" % (API, urllib.parse.quote(q)), cache, SET_TTL, now)
-            if w:
-                warns.append(w)
-            return doc, warns
-        except NotFound:
-            pass
-    sets, w = get_json("%s/sets" % API, cache, SET_TTL, now)
+    sets, w = get_json("%s/allSets/" % API, cache, SET_TTL, now)
     if w:
         warns.append(w)
+    if not isinstance(sets, list):
+        raise FakeError("unexpected answer from %s/allSets/" % API)
     nq = norm_name(q)
-    exact = [s for s in sets if norm_name(s.get("name")) == nq or str(s.get("id")).lower() == q.lower()]
-    found = exact or [s for s in sets if nq and nq in norm_name(s.get("name"))]
+    found = [s for s in sets if norm_name(s.get("set_name")) == nq or _norm_code(s.get("set_id")) == _norm_code(q)]
     if not found:
-        raise FakeError("no set called %r on TCGdex (English). List them: %s/sets" % (q, API))
+        found = [s for s in sets if nq and nq in norm_name(s.get("set_name"))]
+    if not found:
+        raise FakeError("no set called %r on the OPTCG API. List them: %s/allSets/" % (q, API))
     if len(found) > 1:
         raise FakeError("%r matches %d sets: %s. Pass the id." % (
-            q, len(found), ", ".join("%s (%s)" % (s.get("name"), s.get("id")) for s in found[:8])))
-    doc, w = get_json("%s/sets/%s" % (API, urllib.parse.quote(found[0]["id"])), cache, SET_TTL, now)
+            q, len(found), ", ".join("%s (%s)" % (s.get("set_name"), s.get("set_id")) for s in found[:8])))
+    sid = found[0]["set_id"]
+    rows, w = get_json("%s/sets/%s/" % (API, urllib.parse.quote(sid)), cache, SET_TTL, now)
     if w:
         warns.append(w)
-    return doc, warns
+    if not isinstance(rows, list):
+        raise FakeError("unexpected answer for set %s" % sid)
+    return set_doc_from_rows(sid, found[0].get("set_name"), rows), warns
 
 
 def check_number(number, set_query, name=None, data_dir="cards", now=None, with_card=True):
-    """Network wrapper around judge_number. Fetches the card for its rarity
-    and TCGplayer market price when the number exists (failure is a note)."""
+    """Network wrapper around judge_number. Fetches the card's printings for its
+    rarity and market price when the number exists (failure is a note)."""
     parsed = parse_number(number)
     set_doc, warns = resolve_set(set_query, data_dir, now)
     res = judge_number(parsed, set_doc, name)
     res["notes"].extend(warns)
     if with_card and res["card"] and res["card"].get("id"):
         try:
-            card, w = get_json("%s/cards/%s" % (API, urllib.parse.quote(res["card"]["id"])),
+            rows, w = get_json("%s/sets/card/%s/" % (API, urllib.parse.quote(res["card"]["id"])),
                                os.path.join(data_dir or "cards", "cache"), CARD_TTL, now)
             if w:
                 res["notes"].append(w)
-            res["card"]["rarity"] = card.get("rarity")
-            mk = tcgplayer_market(card)
-            if mk:
-                res["card"]["market"] = mk
+            if isinstance(rows, list) and rows:
+                res["card"]["rarity"] = rows[0].get("rarity")
+                mk = market_of(rows)
+                if mk:
+                    res["card"]["market"] = mk
         except Blocked:
             raise
         except FakeError as e:
@@ -331,31 +348,40 @@ def check_number(number, set_query, name=None, data_dir="cards", now=None, with_
     return res
 
 
-def tcgplayer_market(card):
-    """{"price", "variant", "updated"} from a TCGdex card, or None."""
-    tp = ((card or {}).get("pricing") or {}).get("tcgplayer") or {}
-    for variant in ("holofoil", "normal", "reverse-holofoil"):
-        v = tp.get(variant) or {}
-        if v.get("marketPrice"):
-            return {"price": float(v["marketPrice"]), "variant": variant,
-                    "updated": str(tp.get("updated", ""))[:10], "source": "tcgdex-tcgplayer-market"}
+def _variant_of(row):
+    name = (row.get("card_name") or "").lower()
+    if "manga" in name:
+        return "manga"
+    if "parallel" in name:
+        return "parallel"
+    return "regular"
+
+
+def market_of(rows):
+    """{"price", "variant", "updated", "source"} from a card's OPTCG printing rows, or None."""
+    for variant in ("manga", "parallel", "regular"):
+        for r in rows or []:
+            if _variant_of(r) == variant and r.get("market_price") is not None:
+                return {"price": float(r["market_price"]), "variant": variant,
+                        "updated": str(r.get("date_scraped") or "")[:10], "source": "optcg-market"}
     return None
 
 
 def number_report(res, show_flags=True):
-    lines = ["%s (%s, released %s): %s official cards, %s in total."
-             % (res["set_name"], res["set_id"], res["release"] or "?", res["official"], res["total"])]
+    lines = ["%s (%s): %s distinct cards, %s rows on the API."
+             % (res["set_name"], res["set_id"], res["official"], res["total"])]
     verdict = {"valid": "VALID", "impossible": "IMPOSSIBLE", "not-in-set": "NOT IN THIS SET"}[res["status"]]
-    lines.append("%s: %s%s" % (res["number"], verdict, " (secret rare)" if res["secret"] else ""))
+    lines.append("%s: %s" % (res["number"], verdict))
     c = res.get("card")
     if c:
         extra = ", ".join(x for x in (c.get("rarity"), c.get("id")) if x)
         lines.append("Card at that number: %s (%s)" % (c["name"], extra))
         if c.get("market"):
             m = c["market"]
-            lines.append("TCGplayer market (%s): %s on %s" % (m["variant"], money(m["price"]), m["updated"]))
+            lines.append("Market price, %s printing (%s): %s on %s" % (
+                m["variant"], m["source"], money(m["price"]), m["updated"]))
         if c.get("image"):
-            lines.append("Compare the card in hand with: %s/high.png" % c["image"])
+            lines.append("Compare the card in hand with: %s" % c["image"])
     if res["name_match"] is True:
         lines.append("Name matches.")
     if show_flags:
@@ -684,7 +710,7 @@ def run_listing(listing, data_dir="cards", offline=False, today=None, now=None):
         elif nres and (nres.get("card") or {}).get("market"):
             m = nres["card"]["market"]
             L["market"] = m["price"]
-            L["market_source"] = "TCGplayer market %s via TCGdex, %s" % (m["variant"], m["updated"])
+            L["market_source"] = "OPTCG API market, %s printing, %s" % (m["variant"], m["updated"])
     res = score_listing(L, nres, home, today)
     if nres:
         res["number_check"] = nres
@@ -712,16 +738,16 @@ def main(argv=None):
     l.add_argument("--sealed", action="store_true")
     l.add_argument("--text", help="the description and any messages")
     l.add_argument("--stock-photo", action="store_true", help="Claude found stock or borrowed photos")
-    l.add_argument("--set", help="TCGdex set id or name, to check the collector number")
+    l.add_argument("--set", help="OPTCG API set id or name, to check the card number")
     l.add_argument("--number", help="collector number (default: found in the title)")
     l.add_argument("--name", help="card name, checked against the number")
     l.add_argument("--cert", help="grading cert number")
-    l.add_argument("--offline", action="store_true", help="no TCGdex lookups")
+    l.add_argument("--offline", action="store_true", help="no API lookups")
     l.add_argument("--today", help="YYYY-MM-DD (for --seller-since)")
 
-    n = sub.add_parser("number", help="check a collector number against the set on TCGdex")
+    n = sub.add_parser("number", help="check a card number against the set on the OPTCG API")
     n.add_argument("number")
-    n.add_argument("--set", required=True, help="TCGdex set id (sv08.5) or name")
+    n.add_argument("--set", required=True, help="OPTCG API set id (OP-01) or name")
     n.add_argument("--name", help="the card name the listing gives")
 
     a = ap.parse_args(argv)

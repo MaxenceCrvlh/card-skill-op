@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Budget Keeper for card-skill: never spends past your limit. Standard library only, no network.
 
-    python3 budget.py check --name "Pokemon Day 2027 Collection" --qty 2 --price 14.99
+    python3 budget.py check --name "OP-19 Booster Box" --qty 2 --price 119.99
     python3 budget.py check --name "..." --item-id sealed/x --qty 2 --price 59.99 --preorder
-    python3 budget.py log buy --name "..." --item-id sealed/x --qty 2 --price 14.99 --store "Pokemon Center" --amount 32.38
+    python3 budget.py log buy --name "..." --item-id sealed/op19-booster-box --qty 2 --price 119.99 --store "GameStop" --amount 239.98
     python3 budget.py log sell --name "..." --item-id sealed/x --qty 1 --price 45 --store eBay
     python3 budget.py log fee --name "eBay fee" --amount 6.12
     python3 budget.py log ship --name "label" --amount 5.25

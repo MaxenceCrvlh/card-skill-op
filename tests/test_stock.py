@@ -225,7 +225,7 @@ class Check(Net):
             self.assertEqual(self.real("https://x.example/"), b"ok")
         finally:
             stock.urllib.request.urlopen = real
-        self.assertEqual(seen["ua"], "card-skill/1.0 (+https://github.com/Jakeschincariol/card-skill)")
+        self.assertEqual(seen["ua"], "card-skill-op/1.0 (+https://github.com/MaxenceCrvlh/card-skill-op)")
         self.assertEqual(seen["timeout"], 20)
 
 

@@ -1,15 +1,15 @@
 ---
 name: card-resale
 description: >-
-  Resale. Scans the upcoming Pokémon TCG drops every week and proposes the
+  Resale. Scans the upcoming One Piece TCG drops every week and proposes the
   ones worth buying, sized to your budget, so /card-snipe can get the pack on
   release with your yes. Checks everything you hold against its price history
   with a trailing rule and says hold or sell now: it sells on the way down
   from the peak, after the high. Works out eBay and TCGplayer fees, drafts the
   listing and records the sale. Use when the user says "what should I buy this
-  week", "is it time to sell", "resell this", "list my Umbreon", "what will I
+  week", "is it time to sell", "resell this", "list my Shanks", "what will I
   net", "set up the Monday run", or "it sold".
-argument-hint: "[weekly | peak ITEM | fees --price N | list ITEM | sold ITEM]"
+argument-hint: "[weekly | peak ITEM | fees --price N | list ITEM | posted ITEM | sold ITEM]"
 ---
 
 # card-resale
@@ -24,14 +24,17 @@ store, and you press the last button on the marketplace.
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/resale.py" weekly                    # the Monday run
-python3 "${CLAUDE_SKILL_DIR}/resale.py" peak sv08.5-161           # hold or sell, with the numbers
-python3 "${CLAUDE_SKILL_DIR}/resale.py" fees --price 1250 --cost 760 [--market tcgplayer]
-python3 "${CLAUDE_SKILL_DIR}/resale.py" list sv08.5-161           # draft -> cards/listings/sv08-5-161.json
-python3 "${CLAUDE_SKILL_DIR}/resale.py" posted sv08.5-161         # after the user posted it
-python3 "${CLAUDE_SKILL_DIR}/resale.py" sold sv08.5-161 --price 1077.81 --order-ref N [--fees 143.21]
+python3 "${CLAUDE_SKILL_DIR}/resale.py" peak OP01-120             # hold or sell, with the numbers
+python3 "${CLAUDE_SKILL_DIR}/resale.py" fees --price 1532.80 --cost 1100 [--market tcgplayer]
+python3 "${CLAUDE_SKILL_DIR}/resale.py" list OP01-120             # draft -> cards/listings/op01-120.json
+python3 "${CLAUDE_SKILL_DIR}/resale.py" posted OP01-120           # after the user posted it
+python3 "${CLAUDE_SKILL_DIR}/resale.py" sold OP01-120 --price 1532.80 --order-ref N [--fees 203.50]
 ```
 
 Every command takes `--dir` (default `cards`), `--json` and `--today YYYY-MM-DD`.
+
+Item ids: an OPTCG card id for a single (`OP01-120`, `OP01-121`), `sealed/<slug>`
+for sealed product (`sealed/op19-booster-box`).
 
 ## What it reads and writes
 
@@ -44,6 +47,7 @@ Every command takes `--dir` (default `cards`), `--json` and `--today YYYY-MM-DD`
 | `cards/orders.json` | `weekly` adds `proposed` orders, `from: card-resale` |
 | `cards/collection.csv`, `cards/prices.csv` | what you hold and its price history (card-collect, card-price) |
 | `cards/listings/<slug>.json` | `list` writes the draft; `posted` and `sold` update its status |
+| `cards/cache/optcg/` | OPTCG API responses cached by card-collect (names, sets, rarities for listing titles) |
 | `fees.json` (this folder) | the marketplace fees, with sources and the date checked |
 
 It needs `../card-budget/budget.py` (folders side by side). If it is missing,
@@ -60,7 +64,8 @@ A drop that already has an order is never proposed twice. Drops under the bar
 are listed as WATCHING with their score.
 
 **Peak (the trailing rule).** From `cards/prices.csv`, one source (the one
-with the most points) and only prices since you bought it:
+with the most points, usually `optcg-market`, the OPTCG API's USD market price)
+and only prices since you bought it:
 
 - SELL when the latest price is at least cost x (1 + `min_gain_pct`/100)
   (default +30%), AND it has fallen at least `trail_pct` (default 8%) from its
@@ -111,54 +116,54 @@ A scheduled run has nobody to say yes, so it only proposes and reports.
 
 ## Example
 
-A real run on 2026-12-07 (Monday) with card-scout's real drops and an example
-binder. The 2026-12-02 prices are real TCGplayer market prices (Umbreon ex
-sv08.5-161 $1,077.81); every earlier Umbreon price is made-up example
-history, and so are the costs. card-scout scored nothing over 75 this week:
+A real run on 2026-12-07 (Monday) with card-scout's drops and an example
+binder. The 2026-12-02 prices are real OPTCG API market prices in USD
+(Shanks OP01-120 manga $1,532.80, Yamato OP01-121 parallel $100.13); every
+earlier price is made-up example history, and so are the costs. card-scout
+scored nothing over 75 this week:
 
 ```
 WORTH BUYING: 0 new proposals in cards/orders.json (nothing is bought until you say yes)
   none this week
 WATCHING (upcoming, scored under your 75-point bar by card-scout)
-  Mega Evolution: Flowing Fists Elite Trainer Box, releases 2027-02-06: score 43
-  Mega Evolution: Flowing Fists Booster Box (36 packs), releases 2027-02-06: score 30
-  Mega Rayquaza ex Premium Tournament Collection, releases 2027-02-12: score 5
-  Wonderful Waters Mini Tin (5 designs), releases 2027-01-29: score 0, not confirmed
+  OP-19 Booster Box (36 packs), releases 2027-03-05: score 43
+  EB-06 Special Booster, releases 2027-01-29: score 30
+  ST-38 Starter Deck, releases 2026-12-18: score 12
 
 SELL NOW (the trailing rule fired)
-  sv08.5-161 Umbreon ex: $1,077.81 on 2026-12-02, high $1,214.50 on 2026-10-20, down 11.3%; cost $760, +41.8%
-     next: resale.py fees --price 1077.81, then resale.py list sv08.5-161
+  OP01-120 Shanks (manga): $1,532.80 on 2026-12-02, high $1,890.00 on 2026-10-20, down 18.9%; cost $1,100, +39.3%
+     next: resale.py fees --price 1532.80, then resale.py list OP01-120
 HOLD
-  ... (Eevee ex and Mega Rayquaza ex: only 1 price point each, the rule needs 4)
-  sealed/delta-reign-etb Delta Reign Elite Trainer Box: $77.52 on 2026-12-02 (+43.6%), high so far $77.52, trigger $71.32, floor $70.19
-     high so far $77.52 (2026-12-02); it sells if the price falls to $71.32 (8% under the high)
+  ... (Yamato OP01-121 parallel and Doflamingo OP01-060 parallel: only 2 price points each, the rule needs 4)
+  OP01-121 Yamato (parallel): $100.13 on 2026-12-02 (+43.0%), high so far $100.13, trigger $92.12, floor $91.00
+     high so far $100.13 (2026-12-02); it sells if the price falls to $92.12 (8% under the high)
 CHECK
-  sv08.5-167: held 645 days, past your 365-day max_hold_days: review it (sell, or keep it and say why)
+  OP01-001: held 645 days, past your 365-day max_hold_days: review it (sell, or keep it and say why)
 ```
 
-The same run with the test drops file, where two scores are set by hand,
+The same run with the test drops file, where one score is set by hand,
 shows what a proposal looks like (it lands in `cards/orders.json` as `proposed`):
 
 ```
-  1. Pokémon Day 2027 Collection, releases 2027-01-29 (o-2027-01-29-1)
-     2 x $14.99 (store not checked yet: run /card-stock), budget PASS: $32.38 incl. tax, $267.62 left that month
+  1. ST-38 Starter Deck, releases 2026-12-18 (o-2026-12-18-1)
+     2 x $11.99 (store not checked yet: run /card-stock), budget PASS: $25.90 incl. tax, $274.10 left that month
 ```
 
-What the Umbreon would net (`fees --price 1077.81 --cost 760`):
+What the manga Shanks would net (`fees --price 1532.80 --cost 1100`):
 
 ```
-  final value fee, 13.25% of $1,077.81                          $142.81
+  final value fee, 13.25% of $1,532.80                          $203.10
   per-order fee (order over $10)                                  $0.40
-  you get                                                       $934.60
-  profit on $760 cost, before postage (+23.0%)                  $174.60
-Same sale on TCGplayer: fees $102.25, you get $975.56.
+  you get                                                     $1,329.30
+  profit on $1,100 cost, before postage (+20.8%)                $229.30
+Same sale on TCGplayer: fees $113.62, you get $1,419.18.
 ```
 
-The draft (`list sv08.5-161`): title (77/80) "Umbreon ex 161/131 Prismatic
-Evolutions Special Illustration Rare Pokemon TCG", condition "Ungraded (set the
-card condition after you look at it)", shipping "bubble mailer, tracked package
-service, signature confirmation" (eBay protects orders of $750 or more only with
-signature confirmation), status `draft`.
+The draft (`list OP01-120`): title (43/80) "Shanks 120 Romance Dawn SEC
+One Piece TCG", condition "Ungraded (set the card condition after you look
+at it)", shipping "bubble mailer, tracked package service, signature
+confirmation" (eBay protects orders of $750 or more only with signature
+confirmation), status `draft`.
 
 ## What it never does
 
@@ -173,5 +178,9 @@ signature confirmation), status `draft`.
 Not financial advice. Prices fall too: sealed product can fall below retail,
 and a card that ran up can fall back. The trailing rule cannot see the future;
 it only reacts to prices already recorded. Market price is what copies traded
-for, not what you will net: fees and postage come off, and your own invoice
-wins over `fees.json`. Not affiliated with The Pokémon Company, eBay or TCGplayer.
+for (OPTCG API market price, USD, TCGplayer market), not what you will net:
+fees and postage come off, and your own invoice wins over `fees.json`. There is
+no euro feed for One Piece cards here; USD only. One Piece and the One Piece
+Card Game are trademarks of Eiichiro Oda / Shueisha / Toei Animation / Bandai
+Namco Entertainment. Not affiliated with the OPTCG API, TCGplayer, Cardmarket,
+eBay or any store named.

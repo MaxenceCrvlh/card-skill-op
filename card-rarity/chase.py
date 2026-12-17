@@ -1,44 +1,37 @@
 #!/usr/bin/env python3
-"""Rarity Checker for card-rarity: spots the chase cards in a Pokémon TCG set.
+"""Rarity Checker for card-rarity: spots the chase cards in a One Piece TCG set.
 Standard library only.
 
-    python3 chase.py tiers sv08.5                     # how many cards in each rare tier (no prices)
-    python3 chase.py set sv08.5 --top 10              # the chase cards, ranked by TCGplayer market price
-    python3 chase.py set me06 --tiers "Special illustration rare" "Mega Hyper Rare"
-    python3 chase.py ev sv08.5 --rates rates.json --pack-price 4.99   # expected value per pack
+    python3 chase.py tiers OP-01                     # how many cards in each rare tier (no prices)
+    python3 chase.py set OP-01 --top 10              # the chase cards, ranked by market price
+    python3 chase.py set OP-05 --tiers SEC "SP CARD" TR
+    python3 chase.py ev OP-01 --rates rates.json --pack-price 4.99   # expected value per pack
 
 Common flags: --dir DIR (the data folder, default cards; the cache lives in
 DIR/cache), --json (machine output), --refresh (ignore the cache).
 
-Data: TCGdex (https://api.tcgdex.net, free, no key).
-  /v2/en/sets/{id}                               name, release date, cardCount.official
-  /v2/en/cards?set.id=eq:{id}&rarity=eq:{tier}   the cards in one rarity tier
-  /v2/en/cards/{id}                              rarity and prices: TCGplayer (USD,
-                                                 market price per variant) and
-                                                 Cardmarket (EUR: avg, trend, avg1/7/30)
-Rarity strings are TCGdex's own, case and all ("Special illustration rare",
-"Hyper rare", "Ultra Rare", "Double rare", "ACE SPEC Rare", ...). The full list
-is at https://api.tcgdex.net/v2/en/rarities. Set lists and tier lists are
-cached 7 days, card prices 24 hours, in DIR/cache/tcgdex/. Pricing a set costs
-one request per card the first time (about 80 for Prismatic Evolutions), with a
-short pause between requests.
+Data: the OPTCG API (https://optcgapi.com, free, no key, English cards).
+  /api/allSets/                                  set names and ids ("OP-01", "OP15-EB04", ...)
+  /api/sets/{set_id}/                            every card row in the set, with its market price
+  /api/sets/filtered/?set_id={id}&rarity={tier} the cards in one rarity tier, priced
+Set ids are matched loosely: OP01, op-01 and OP-01 all resolve to OP-01.
+Rarity codes are One Piece's own: C, UC, R, SR, L, SEC, SP CARD, TR, P.
+Responses are cached 7 days in DIR/cache/optcg/, with a short pause between
+requests; the API asks not to be hammered (it runs on a personal VPS).
 
-Secret rare: a card numbered above the set's official count (161/131).
-
-Price: the TCGplayer market price of the holofoil variant if there is one,
-else normal, else reverse holofoil, else any variant with a market price.
-Market price is what recent sales averaged, not what you would net after
-fees and postage.
+Price: the market price (USD, TCGplayer market) of the printing you ask for,
+or manga first, else parallel, else regular. Market price is what recent sales
+averaged, not what you would net after fees and postage.
 
 Expected value per pack (ev): the sum over rarity tiers of
     (chance of that tier per pack) x (average market price of the cards in it).
 Pull rates come from YOUR rates file. Nobody publishes official odds: the
 example file holds community ESTIMATES with their source. EV counts only the
-tiers in the file, so the commons, uncommons and reverse holos that fill the
-rest of the pack are left out. Most packs hold none of the hits: the typical
-pack is worth far less than the EV. Not financial advice.
+tiers in the file, so the commons and uncommons that fill the rest of the
+pack are left out. Most packs hold none of the hits: the typical pack is worth
+far less than the EV. Not financial advice.
 
-Network: every call goes through http_get() (User-Agent card-skill/1.0, 20 s
+Network: every call goes through http_get() (User-Agent card-skill-op/1.0, 20 s
 timeout). On 403 or 429 the tool stops: no retries, no other user agents.
 """
 
@@ -52,20 +45,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-API = "https://api.tcgdex.net/v2/en"
-UA = "card-skill/1.0 (+https://github.com/Jakeschincariol/card-skill)"
+API = "https://optcgapi.com/api"
+UA = "card-skill-op/1.0 (+https://github.com/MaxenceCrvlh/card-skill-op)"
 TIMEOUT = 20
-PAUSE = 0.3
-RETRY_WAIT = 2.0   # one retry when TCGdex answers 5xx
+PAUSE = 0.6          # the API runs on a personal VPS: be a polite guest
+RETRY_WAIT = 2.0     # one retry when the API answers 5xx
 DAY = 86400
 SET_TTL = 7 * DAY
-PRICE_TTL = DAY
 
-# rarest first; the default tiers `set` looks at (modern and Mega Evolution sets)
-CHASE_TIERS = ["Mega Hyper Rare", "Hyper rare", "Special illustration rare", "Mega Attack Rare",
-               "Black White Rare", "Secret Rare", "Shiny Ultra Rare", "Illustration rare",
-               "Ultra Rare", "Shiny rare", "ACE SPEC Rare", "Double rare"]
-VARIANT_ORDER = ("holofoil", "normal", "reverse-holofoil")
+# rarest first; the default tiers `set` looks at
+CHASE_TIERS = ["SEC", "SP CARD", "TR", "L", "SR"]
+VARIANT_ORDER = ("manga", "parallel", "regular")
 
 
 class ChaseError(Exception):
@@ -103,16 +93,16 @@ _last_call = [0.0]
 
 
 def cache_key(url):
-    """api.tcgdex.net/v2/en/cards/sv08.5-161 -> en_cards_sv08.5-161.json (the same in every card tool)."""
+    """optcgapi.com/api/sets/card/OP01-060/ -> sets_card_OP01-060.json (the same in every card tool)."""
     p = urllib.parse.urlparse(url)
-    raw = p.path.replace("/v2/", "", 1)
+    raw = p.path.replace("/api/", "", 1)
     if p.query:
         raw += "_" + urllib.parse.unquote(p.query)
     return re.sub(r"[^A-Za-z0-9.=-]+", "_", raw).strip("_") + ".json"
 
 
 def _get_once_more(url):
-    """http_get, with ONE more try after RETRY_WAIT seconds when TCGdex is briefly down
+    """http_get, with ONE more try after RETRY_WAIT seconds when the API is briefly down
     (5xx or no connection). Never for 403/429/404."""
     try:
         return http_get(url)
@@ -124,8 +114,8 @@ def _get_once_more(url):
 
 
 def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
-    """GET JSON through the cache. Stops on 403/429. Falls back to a stale copy if TCGdex is down."""
-    path = os.path.join(cache_dir, "tcgdex", cache_key(url)) if cache_dir else None
+    """GET JSON through the cache. Stops on 403/429. Falls back to a stale copy if the API is down."""
+    path = os.path.join(cache_dir, "optcg", cache_key(url)) if cache_dir else None
     have = path and os.path.isfile(path)
     if have and not refresh and time.time() - os.path.getmtime(path) < ttl:
         with open(path, "rb") as fh:
@@ -138,19 +128,19 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
         body = _get_once_more(url)
     except HttpError as exc:
         if exc.code in (403, 429):
-            raise ChaseError("TCGdex answered %s for %s. Stopping here (no retries around a "
+            raise ChaseError("OPTCG API answered %s for %s. Stopping here (no retries around a "
                              "block). Wait a while and run it again." % (exc.code, url))
         if exc.code == 404:
-            raise ChaseError("TCGdex has nothing at %s (404). Check the id." % url)
+            raise ChaseError("OPTCG API has nothing at %s (404). Check the id." % url)
         if have:
-            sys.stderr.write("TCGdex did not answer (%s); using the cached copy.\n" % exc)
+            sys.stderr.write("OPTCG API did not answer (%s); using the cached copy.\n" % exc)
             with open(path, "rb") as fh:
                 return json.loads(fh.read().decode("utf-8"))
-        raise ChaseError("TCGdex did not answer (%s). Try again later." % exc)
+        raise ChaseError("OPTCG API did not answer (%s). Try again later." % exc)
     try:
         data = json.loads(body.decode("utf-8"))
     except ValueError:
-        raise ChaseError("TCGdex sent something that is not JSON for %s" % url)
+        raise ChaseError("OPTCG API sent something that is not JSON for %s" % url)
     if path:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as fh:
@@ -158,62 +148,73 @@ def fetch_json(url, cache_dir=None, ttl=SET_TTL, refresh=False):
     return data
 
 
-def set_url(set_id):
-    return "%s/sets/%s" % (API, urllib.parse.quote(set_id))
+def set_list(cache_dir=None, refresh=False):
+    """[{set_name, set_id}] from /api/allSets/."""
+    data = fetch_json(API + "/allSets/", cache_dir, SET_TTL, refresh)
+    return data if isinstance(data, list) else []
+
+
+def resolve_set(set_id, cache_dir=None, refresh=False):
+    """OP01 / op-01 / OP-01 -> the API's canonical id ("OP-01"). Raises on unknown sets."""
+    want = re.sub(r"[^a-z0-9]", "", str(set_id).lower())
+    for s in set_list(cache_dir, refresh):
+        sid = s.get("set_id") or ""
+        if re.sub(r"[^a-z0-9]", "", sid.lower()) == want:
+            return s
+    raise ChaseError("no One Piece set matches %r (run `chase.py tiers` against a known id; "
+                     "the API lists them at /api/allSets/)" % set_id)
+
+
+def set_cards_url(set_id):
+    return "%s/sets/%s/" % (API, urllib.parse.quote(set_id))
 
 
 def tier_url(set_id, tier):
-    return "%s/cards?set.id=eq:%s&rarity=eq:%s" % (API, urllib.parse.quote(set_id),
-                                                   urllib.parse.quote(tier))
-
-
-def card_url(card_id):
-    return "%s/cards/%s" % (API, urllib.parse.quote(card_id))
+    return "%s/sets/filtered/?set_id=%s&rarity=%s" % (
+        API, urllib.parse.quote(set_id), urllib.parse.quote(tier))
 
 
 # ---------------------------------------------------------------- logic
 
-def pick_price(card):
-    """The card's price: {"variant", "usd", "eur", "updated"}. Holofoil first, then normal,
-    then reverse holofoil, then any variant with a TCGplayer market price."""
-    pricing = card.get("pricing") or {}
-    if not pricing:
-        for v in card.get("variants_detailed") or []:
-            if v.get("pricing"):
-                pricing = v["pricing"]
-                break
-    tp = pricing.get("tcgplayer") or {}
-    have = {}
-    for k, v in tp.items():
-        if isinstance(v, dict) and v.get("marketPrice"):
-            have[k] = float(v["marketPrice"])
-    variant = None
-    for k in list(VARIANT_ORDER) + sorted(have):
-        if k in have:
-            variant = k
-            break
-    cm = pricing.get("cardmarket") or {}
-    if variant == "reverse-holofoil":
-        eur = cm.get("trend-holo") or cm.get("avg-holo")
-    else:
-        eur = cm.get("trend") or cm.get("avg")
-    return {"variant": variant or "", "usd": have.get(variant) if variant else None,
-            "eur": float(eur) if eur else None, "updated": (tp.get("updated") or "")[:10]}
+def variant_of(row):
+    """The printing a returned row is: manga, parallel or regular. Pure."""
+    name = (row.get("card_name") or "").lower()
+    if "manga" in name:
+        return "manga"
+    if "parallel" in name:
+        return "parallel"
+    return "regular"
 
 
-def local_number(local_id):
-    m = re.match(r"^0*(\d+)$", str(local_id or ""))
+def local_number(row):
+    m = re.match(r"^[A-Z]+-?\d+-(\d+)$", str(row.get("card_set_id") or ""))
     return int(m.group(1)) if m else None
 
 
-def is_secret(local_id, official):
-    """True when the card number is above the set's official count (161/131)."""
-    n = local_number(local_id)
-    return bool(n is not None and official and n > int(official))
+def priced_row(rows, prefer=None):
+    """The row to price from a card's variant rows: the preferred printing, else
+    manga, else parallel, else regular. Pure."""
+    have = {}
+    for r in rows or []:
+        v = variant_of(r)
+        if r.get("market_price") is not None:
+            have.setdefault(v, r)
+    for k in ([prefer] if prefer else []) + list(VARIANT_ORDER) + sorted(have):
+        if k in have:
+            return have[k]
+    return None
+
+
+def card_view(row):
+    """One card dict for output from an OPTCG row. Pure."""
+    return {"id": row.get("card_set_id"), "name": row.get("card_name"),
+            "local_id": local_number(row), "rarity": row.get("rarity"),
+            "variant": variant_of(row), "usd": row.get("market_price"),
+            "updated": (row.get("date_scraped") or "")[:10]}
 
 
 def rank_cards(cards, top=None):
-    """Highest TCGplayer market price first; cards without a price go last."""
+    """Highest market price first; cards without a price go last."""
     out = sorted(cards, key=lambda c: (c.get("usd") is None, -(c.get("usd") or 0), c.get("id")))
     return out[:top] if top else out
 
@@ -262,45 +263,32 @@ def expected_value(tiers, rates):
 # ---------------------------------------------------------------- fetching a set
 
 def load_set(set_id, cache_dir, refresh=False):
-    s = fetch_json(set_url(set_id), cache_dir, SET_TTL, refresh)
-    count = s.get("cardCount") or {}
-    return {"id": s.get("id") or set_id, "name": s.get("name") or set_id,
-            "release": s.get("releaseDate") or "", "official": count.get("official"),
-            "total": count.get("total")}
+    s = resolve_set(set_id, cache_dir, refresh)
+    cards = fetch_json(set_cards_url(s["set_id"]), cache_dir, SET_TTL, refresh)
+    return {"id": s["set_id"], "name": s.get("set_name") or s["set_id"],
+            "release": "", "cards": len(cards) if isinstance(cards, list) else None}
 
 
 def tier_members(set_id, tier, cache_dir, refresh=False):
-    data = fetch_json(tier_url(set_id, tier), cache_dir, SET_TTL, refresh)
-    return data if isinstance(data, list) else []
-
-
-def price_cards(members, tier, official, cache_dir, refresh=False):
-    out = []
-    for m in members:
-        card = fetch_json(card_url(m["id"]), cache_dir, PRICE_TTL, refresh)
-        price = pick_price(card)
-        out.append({"id": m["id"], "name": card.get("name") or m.get("name"),
-                    "local_id": m.get("localId") or card.get("localId"),
-                    "rarity": card.get("rarity") or tier,
-                    "secret": is_secret(m.get("localId") or card.get("localId"), official),
-                    "variant": price["variant"], "usd": price["usd"], "eur": price["eur"],
-                    "updated": price["updated"]})
-    return out
+    """The filtered endpoint answers 404 when the set simply has no card of that
+    rarity (One Piece sets only carry some of the tiers), which means an empty tier."""
+    try:
+        data = fetch_json(tier_url(set_id, tier), cache_dir, SET_TTL, refresh)
+    except ChaseError as exc:
+        if "(404)" in str(exc):
+            return []
+        raise
+    return [card_view(r) for r in data if isinstance(r, dict)]
 
 
 def scan_set(set_id, tiers, cache_dir, refresh=False, prices=True):
     info = load_set(set_id, cache_dir, refresh)
     found = {}
     for tier in tiers:
-        members = tier_members(set_id, tier, cache_dir, refresh)
-        if not members:
-            continue
-        if prices:
-            found[tier] = price_cards(members, tier, info["official"], cache_dir, refresh)
-        else:
-            found[tier] = [{"id": m["id"], "name": m.get("name"), "local_id": m.get("localId"),
-                            "secret": is_secret(m.get("localId"), info["official"])}
-                           for m in members]
+        members = tier_members(info["id"], tier, cache_dir, refresh)
+        if members:
+            found[tier] = members if prices else [
+                {"id": m["id"], "name": m["name"], "local_id": m["local_id"]} for m in members]
     return info, found
 
 
@@ -311,9 +299,8 @@ def _money(x):
 
 
 def header(info):
-    secret = (info["total"] or 0) - (info["official"] or 0)
-    return "%s (%s), released %s: %s official cards + %d numbered above (%s in all)" % (
-        info["name"], info["id"], info["release"] or "?", info["official"], secret, info["total"])
+    return "%s (%s): %s card rows on the API" % (
+        info["name"], info["id"], info["cards"] if info["cards"] is not None else "?")
 
 
 def render_set(info, found, top):
@@ -321,17 +308,16 @@ def render_set(info, found, top):
     ranked = rank_cards(cards, top)
     dates = sorted(set(c["updated"] for c in cards if c.get("updated")))
     lines = [header(info),
-             "Rare tiers on TCGdex: " + (", ".join("%s %d" % (t, len(c)) for t, c in found.items())
+             "Rare tiers on the API: " + (", ".join("%s %d" % (t, len(c)) for t, c in found.items())
                                          or "none of the tiers asked for"),
-             "Top %d by TCGplayer market price (USD), via TCGdex%s" % (
-                 len(ranked), ", prices updated %s" % dates[-1] if dates else ""), ""]
-    lines.append("  %2s  %-13s %-26s %-26s %-8s %10s  %s" % ("#", "card", "name", "rarity",
-                                                              "number", "market $", ""))
+             "Top %d by market price (USD), via the OPTCG API%s" % (
+                 len(ranked), ", prices scraped %s" % dates[-1] if dates else ""), ""]
+    lines.append("  %2s  %-13s %-30s %-8s %-10s %10s" % ("#", "card", "name", "rarity",
+                                                         "printing", "market $"))
     for i, c in enumerate(ranked, 1):
-        lines.append("  %2d  %-13s %-26s %-26s %-8s %10s  %s" % (
-            i, c["id"], (c["name"] or "")[:26], (c["rarity"] or "")[:26],
-            "%s/%s" % (c["local_id"], info["official"]), _money(c["usd"]) or "no price",
-            "SECRET" if c["secret"] else ""))
+        lines.append("  %2d  %-13s %-30s %-8s %-10s %10s" % (
+            i, c["id"], (c["name"] or "")[:30], (c["rarity"] or "")[:8],
+            c["variant"], _money(c["usd"]) or "no price"))
     lines.append("")
     lines.append("Market price is the recent sales average on TCGplayer, not what you net after "
                  "fees. Check the live listing before you buy or sell.")
@@ -342,15 +328,15 @@ def render_ev(info, result, rates_doc, pack_price):
     lines = ["Expected value per pack: %s (%s)" % (info["name"], info["id"]),
              "Pull rates: %s" % (rates_doc.get("label") or "from your rates file"),
              "Source: %s" % (rates_doc.get("source") or "not given"),
-             "Prices: TCGplayer market via TCGdex (average of every card in the tier)", ""]
-    lines.append("  %-26s %5s %6s %10s %7s %10s" % ("tier", "cards", "priced", "avg $", "1 in",
+             "Prices: OPTCG API market price (USD), average of every card in the tier", ""]
+    lines.append("  %-10s %5s %6s %10s %7s %10s" % ("tier", "cards", "priced", "avg $", "1 in",
                                                     "EV $/pack"))
     for r in result["rows"]:
-        lines.append("  %-26s %5d %6d %10s %7s %10s" % (
-            r["tier"][:26], r["cards"], r["priced"], _money(r["avg_usd"]),
+        lines.append("  %-10s %5d %6d %10s %7s %10s" % (
+            r["tier"][:10], r["cards"], r["priced"], _money(r["avg_usd"]),
             "%.0f" % r["one_in"] if r["one_in"] else "?",
             "%.3f" % r["ev_usd"] if r["ev_usd"] is not None else "left out"))
-    lines.append("  %-26s %41s" % ("total (these tiers only)", "%.2f" % result["ev"]))
+    lines.append("  %-10s %41s" % ("total (these tiers only)", "%.2f" % result["ev"]))
     lines.append("")
     if pack_price:
         lines.append("Pack price %s: the hits average $%.2f a pack, %.0f%% of what you pay." % (
@@ -380,7 +366,7 @@ def build_parser():
     p.add_argument("set_id")
     p.add_argument("--top", type=int, default=10)
     p.add_argument("--tiers", nargs="+", default=CHASE_TIERS,
-                   help="TCGdex rarity names (default: every tier above Rare)")
+                   help="One Piece rarity codes (default: SEC, SP CARD, TR, L, SR)")
 
     p = sub.add_parser("ev", parents=[common], help="expected value per pack")
     p.add_argument("set_id")
@@ -412,9 +398,7 @@ def run(args):
         else:
             print(header(info))
             for t, n in counts.items():
-                secret = sum(1 for c in found[t] if c["secret"])
-                print("  %-26s %3d cards%s" % (t, n, ("  (%d numbered above %s)" % (
-                    secret, info["official"])) if secret else ""))
+                print("  %-10s %3d cards" % (t, n))
         return 0
 
     if args.cmd == "set":
@@ -436,9 +420,11 @@ def run(args):
     rates = rates_doc.get("rates") or {}
     if not rates:
         raise ChaseError("%s has no \"rates\" (see rates.example.json)" % args.rates)
-    if rates_doc.get("set") and rates_doc["set"] != args.set_id:
+    info = load_set(args.set_id, cache_dir, args.refresh)
+    if rates_doc.get("set") and re.sub(r"[^a-z0-9]", "", str(rates_doc["set"]).lower()) != \
+            re.sub(r"[^a-z0-9]", "", str(info["id"]).lower()):
         sys.stderr.write("note: %s holds rates for %s, not %s. Pull rates differ by set.\n" % (
-            args.rates, rates_doc["set"], args.set_id))
+            args.rates, rates_doc["set"], info["id"]))
     info, found = scan_set(args.set_id, list(rates), cache_dir, args.refresh)
     result = expected_value(found, rates)
     if args.json:

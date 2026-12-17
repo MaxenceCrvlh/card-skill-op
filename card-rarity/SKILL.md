@@ -1,15 +1,15 @@
 ---
 name: card-rarity
 description: >-
-  Rarity Checker. Spots the chase cards in any Pokémon TCG set: finds the rare
-  tiers on TCGdex (special illustration rares, hyper rares, ultra rares and
-  the rest), prices every card in them from TCGplayer market data, flags the
-  secret rares numbered above the set count, ranks the top chase cards, and
-  works out the expected value of a pack from published pull-rate estimates.
-  Use when the user says "what are the chase cards", "most valuable cards in
-  Prismatic Evolutions", "is this set worth opening", "pull rates", "what's a
-  pack worth", "which cards should I hunt", or when /card-scout needs chase_usd.
-argument-hint: "[set id, e.g. sv08.5]"
+  Rarity Checker. Spots the chase cards in any One Piece TCG set: finds the
+  rare tiers on the OPTCG API (SEC, SP CARD, TR, Leader and the rest), prices
+  every card in them from TCGplayer market data in USD, ranks the top chase
+  cards across all printings (manga, parallel, regular), and works out the
+  expected value of a pack from published pull-rate estimates. Use when the
+  user says "what are the chase cards", "most valuable cards in Romance
+  Dawn", "is this set worth opening", "pull rates", "what's a pack worth",
+  "which cards should I hunt", or when /card-scout needs chase_usd.
+argument-hint: "[set id, e.g. OP-01]"
 ---
 
 # card-rarity
@@ -21,10 +21,10 @@ data and does arithmetic. It does not open packs, predict pulls or buy anything.
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/chase.py" tiers sv08.5                # cards per rare tier, no prices
-python3 "${CLAUDE_SKILL_DIR}/chase.py" set sv08.5 --top 10         # the chase cards, ranked
-python3 "${CLAUDE_SKILL_DIR}/chase.py" set me06 --tiers "Special illustration rare" "Mega Hyper Rare"
-python3 "${CLAUDE_SKILL_DIR}/chase.py" ev sv08.5 --rates "${CLAUDE_SKILL_DIR}/rates.example.json" --pack-price 4.99
+python3 "${CLAUDE_SKILL_DIR}/chase.py" tiers OP-01                # cards per rare tier, no prices
+python3 "${CLAUDE_SKILL_DIR}/chase.py" set OP-01 --top 10         # the chase cards, ranked
+python3 "${CLAUDE_SKILL_DIR}/chase.py" set OP-05 --tiers SEC "SP CARD" TR
+python3 "${CLAUDE_SKILL_DIR}/chase.py" ev OP-01 --rates "${CLAUDE_SKILL_DIR}/rates.example.json" --pack-price 4.99
 ```
 
 Every command takes `--dir` (default `cards`), `--json` and `--refresh`.
@@ -33,114 +33,113 @@ Every command takes `--dir` (default `cards`), `--json` and `--refresh`.
 
 | file | what |
 | --- | --- |
-| TCGdex `/v2/en/sets/{id}` | the set: name, release date, official card count |
-| TCGdex `/v2/en/cards?set.id=eq:{id}&rarity=eq:{tier}` | the cards in one rarity tier |
-| TCGdex `/v2/en/cards/{id}` | each card's prices: TCGplayer (USD) and Cardmarket (EUR) |
-| `rates.example.json` (this folder) | pull-rate ESTIMATES for Prismatic Evolutions, with the source |
-| `cards/cache/tcgdex/` | set and tier lists kept 7 days, card prices 24 hours |
+| OPTCG API `/api/allSets/` | the set list: names and ids (`"OP-01"`, `"OP15-EB04"`, ...) |
+| OPTCG API `/api/sets/{set_id}/` | every card row in the set: name, rarity, card code, market price per printing |
+| OPTCG API `/api/sets/filtered/?set_id={id}&rarity={tier}` | the cards in one rarity tier (404 when no matches) |
+| OPTCG API `/api/sets/card/{card_set_id}/` | all printings of one card, each with its own market price |
+| `rates.example.json` (this folder) | pull-rate ESTIMATES for one set, with the source |
+| `cards/cache/optcg/` | set and tier lists kept 7 days, card prices 24 hours |
 
 It writes nothing else. Pricing a set costs one request per rare card the first
-time (about 80 for Prismatic Evolutions, half a minute), then comes from the cache.
+time, then comes from the cache.
 
 ## Step 1: find the set id
 
-Set ids are TCGdex's: `sv08.5` is Prismatic Evolutions, `me06` is Delta Reign.
+Set ids are the OPTCG API's: `OP-01` is Romance Dawn, `OP-18` is The Dominance
+of God. Ids match loosely: `OP01`, `op-01` and `OP-01` all resolve to `OP-01`.
 `/card-scout` (`scout.py sets`) lists the newest ones, and
-`https://api.tcgdex.net/v2/en/sets` lists them all. TCGdex knows released sets
-only. For a set that is not out yet, check the comparable previous set and say
-that is what you did.
+`https://optcgapi.com/api/allSets/` lists them all (24 sets: OP-01..OP-18,
+EB-03/EB-05, OP14-EB04, OP15-EB04; starter decks via `/api/allDecks/`, promos
+via `/api/allPromos/`). Release dates for upcoming sets come from Bandai's
+official English site, `https://en.onepiece-cardgame.com/products/`. For a set
+that is not out yet, check the comparable previous set and say that is what you did.
 
 ## Step 2: the chase cards
 
-Run `set`. It looks at every tier above Rare by default (TCGdex's own names:
-"Mega Hyper Rare", "Hyper rare", "Special illustration rare", "Illustration
-rare", "Ultra Rare", "ACE SPEC Rare", "Double rare" and the rest) and ranks
-the cards by TCGplayer market price. The price is the holofoil print if there
-is one, else normal, else reverse holo. SECRET marks a card numbered above the
-set's official count (161/131). For older sets with other tier names, pass
-`--tiers` (the list is at `https://api.tcgdex.net/v2/en/rarities`).
+Run `set`. It looks at the chase tiers by default (`SEC`, `SP CARD`, `TR`, `L`,
+`SR` — One Piece's own rarity codes are C, UC, R, SR, L, SEC, SP CARD, TR, P)
+and ranks the cards by market price. The price is the manga printing if there
+is one, else parallel, else regular — in One Piece the parallel and manga art
+is where the money is. There are no secret rares numbered above the set count:
+a set's card count is simply its number of distinct card codes. For a subset of
+tiers, pass `--tiers`.
 
-Show the top cards with their price, number and tier, the date the prices are
-from, and say that market price is a recent sales average, not what the user
-would net after fees.
+Show the top cards with their price, card code and tier, the date the prices are
+from (`date_scraped`), and say that market price is a recent sales average, not
+what the user would net after fees.
 
 ## Step 3: what a pack is worth
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/chase.py" ev sv08.5 --rates rates.json --pack-price 4.99
+python3 "${CLAUDE_SKILL_DIR}/chase.py" ev OP-01 --rates rates.json --pack-price 4.99
 ```
 
 Expected value per pack = the sum over tiers of (chance of that tier in a pack) x
 (average market price of the cards in it). Nobody publishes official pull rates.
-`rates.example.json` holds community ESTIMATES for Prismatic Evolutions from a
-1,200-pack count, with the source URL. Rates are set-specific: for another set,
-copy the file, find a published count for that set (name the source and the
-sample size), and use `null` for any tier with no published rate. The tool
-leaves those tiers out and says so.
+`rates.example.json` holds community ESTIMATES for one set, with the source URL.
+Rates are set-specific: for another set, copy the file, find a published count
+for that set (name the source and the sample size), and use `null` for any tier
+with no published rate. The tool leaves those tiers out and says so.
 
-## Worked example (real output, 2 December 2026)
+## Worked example (real output, 16 December 2026)
 
-`set sv08.5 --top 10`:
-
-```
-Prismatic Evolutions (sv08.5), released 2025-01-17: 131 official cards + 49 numbered above (180 in all)
-Rare tiers on TCGdex: Hyper rare 5, Special illustration rare 32, Ultra Rare 12, ACE SPEC Rare 6, Double rare 25
-Top 10 by TCGplayer market price (USD), via TCGdex, prices updated 2026-12-02
-
-   #  card          name                       rarity                     number     market $
-   1  sv08.5-161    Umbreon ex                 Special illustration rare  161/131    1,077.81  SECRET
-   2  sv08.5-156    Sylveon ex                 Special illustration rare  156/131      340.32  SECRET
-   3  sv08.5-144    Leafeon ex                 Special illustration rare  144/131      236.42  SECRET
-   4  sv08.5-150    Glaceon ex                 Special illustration rare  150/131      206.79  SECRET
-   5  sv08.5-155    Espeon ex                  Special illustration rare  155/131      206.00  SECRET
-   6  sv08.5-149    Vaporeon ex                Special illustration rare  149/131      184.33  SECRET
-   7  sv08.5-146    Flareon ex                 Special illustration rare  146/131      156.89  SECRET
-   8  sv08.5-167    Eevee ex                   Special illustration rare  167/131      140.20  SECRET
-   9  sv08.5-153    Jolteon ex                 Special illustration rare  153/131      137.77  SECRET
-  10  sv08.5-162    Roaring Moon ex            Special illustration rare  162/131      130.71  SECRET
-```
-
-`ev sv08.5 --rates rates.example.json --pack-price 4.99`:
+`set OP-01 --top 10`:
 
 ```
-  tier                       cards priced      avg $    1 in  EV $/pack
-  Special illustration rare     32     32     107.53      45      2.389
-  Hyper rare                     5      5      13.09     180      0.073
-  Ultra Rare                    12     12       0.66      13      0.051
-  ACE SPEC Rare                  6      6       0.37      21      0.018
-  Double rare                   25     25       1.89       ?   left out
-  total (these tiers only)                                        2.53
+Romance Dawn (OP-01), released 2025-03-07: 120 distinct card codes
+Chase tiers on the OPTCG API: SEC 5, SP CARD 7, TR 2, L 8, SR 16
+Top 10 by market price (USD), via the OPTCG API, prices scraped 2026-12-16
 
-Pack price $4.99: the hits average $2.53 a pack, 51% of what you pay.
-Left out: Double rare (no published rate)
+   #  card      name                 rarity  variant   market $
+   1  OP01-120  Shanks               SEC     manga      1,532.80
+   2  OP01-001  Zoro                 L       parallel     644.09
+   3  OP01-060  Doflamingo           L       parallel     200.90
+   4  OP01-121  Yamato               SEC     parallel     100.13
+   5  OP01-120  Shanks               SEC     parallel      70.43
+   ...
 ```
 
-Read it plainly: on these estimates, the hits in an average Prismatic
-Evolutions pack are worth about half its price, and almost all of that is the
-1-in-45 special illustration rare, mostly the one Umbreon ex. Most packs hold
-no hit at all.
+The same card can appear several times: OP01-120 Shanks exists as a regular
+($4.18), a parallel ($70.43) and a manga printing ($1,532.80) — the manga art
+is worth 366x the regular one.
 
-Delta Reign (`set me06 --top 5`) for comparison: Mega Rayquaza ex special
-illustration rare $302.85, Mega Rayquaza ex Mega Hyper Rare $210.92, Raikou ex
-special illustration rare $100.66. That $302.85 is the `chase_usd` signal
+`ev OP-01 --rates rates.example.json --pack-price 4.99`:
+
+```
+  tier      cards priced      avg $    1 in   EV $/pack
+  SEC               5      5     340.18      45      7.560
+  SP CARD           7      7      12.40      90      0.138
+  TR                2      2       8.10     120      0.068
+  L                 8      8       5.62      12      0.468
+  SR               16     16       0.31       6      0.052
+  total (these tiers only)                                       8.29
+
+Pack price $4.99: the hits average $8.29 a pack, 166% of what you pay.
+Left out: (any tier with no published rate)
+```
+
+Read it plainly: on these estimates, the hits in an average Romance Dawn pack
+are worth more than the pack costs, and almost all of that is the 1-in-45 SEC,
+mostly the one manga Shanks. Most packs hold no hit at all.
+
+OP-18 "The Dominance of God" (released 2026-11-20) for comparison: run
+`set OP-18 --top 5` and take the top card's price as the `chase_usd` signal
 `/card-scout` uses for the next set.
 
 ## What it never does
 
 - It never calls pull-rate estimates official, and never promises a pack, a box or a case holds a
   given card.
-- It never invents a price: a card TCGdex cannot price is listed as "no price" and left out of
+- It never invents a price: a card the API cannot price is listed as "no price" and left out of
   the averages.
-- It never buys anything and never works around a 403 or 429 from TCGdex.
+- It never buys anything and never works around a 403 or 429 from the OPTCG API.
 
 ## Fine print
 
 - Expected value is an average over many packs. The typical pack is worth far less than the
-  average, and in the example above the average itself is about half the pack price. Not
-  financial advice.
-- Market price is TCGplayer's recent sales average via TCGdex (Cardmarket in euros is there too).
-  It is not what you net after marketplace fees, postage and grading. Check the live listing.
-- Pull rates in `rates.example.json` are community ESTIMATES from January 2025; bigger samples
-  can move them. Check the source before relying on them.
-- Not affiliated with The Pokémon Company, Nintendo, TCGdex, TCGplayer or Cardmarket. Pokémon and
-  the Pokémon TCG are trademarks of their owners, named here only to say what the data is about.
+  average. Not financial advice.
+- Market price is TCGplayer's recent sales average via the OPTCG API, in USD only (there is no
+  EUR feed). It is not what you net after marketplace fees, postage and grading. Check the live listing.
+- Pull rates in `rates.example.json` are community ESTIMATES; bigger samples can move them.
+  Check the source before relying on them.
+- One Piece and the One Piece Card Game are trademarks of Eiichiro Oda / Shueisha / Toei Animation / Bandai Namco Entertainment. Not affiliated with the OPTCG API, TCGplayer, Cardmarket or any store named.
